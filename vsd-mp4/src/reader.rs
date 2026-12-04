@@ -142,7 +142,9 @@ impl Reader {
     pub fn read_bytes_u16(&mut self, bytes: usize) -> Result<Vec<u16>> {
         Ok(self
             .read_bytes_u8(bytes)?
-            .chunks_exact(2)
+            .as_chunks::<2>()
+            .0
+            .iter()
             .map(|x| match self.endian {
                 Endianness::Big => u16::from_be_bytes([x[0], x[1]]),
                 Endianness::Little => u16::from_le_bytes([x[0], x[1]]),

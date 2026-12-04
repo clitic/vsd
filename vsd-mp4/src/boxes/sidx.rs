@@ -62,16 +62,11 @@ impl SidxBox {
             bail!("SIDX box has invalid timescale.");
         }
 
-        let _earliest_presentation_time;
-        let first_offset;
-
-        if version == 0 {
-            _earliest_presentation_time = reader.read_u32()? as u64;
-            first_offset = reader.read_u32()? as u64;
+        let (_earliest_presentation_time, first_offset) = if version == 0 {
+            (reader.read_u32()? as u64, reader.read_u32()? as u64)
         } else {
-            _earliest_presentation_time = reader.read_u64()?;
-            first_offset = reader.read_u64()?;
-        }
+            (reader.read_u64()?, reader.read_u64()?)
+        };
 
         reader.skip(2)?;
 
