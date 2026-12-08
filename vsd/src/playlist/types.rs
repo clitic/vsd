@@ -1,7 +1,7 @@
 use serde::{Deserialize, Serialize};
 
 /// Represents the top-level master playlist containing one or more media streams.
-#[derive(Debug, Default, Deserialize, Serialize)]
+#[derive(Clone, Debug, Default, Deserialize, Serialize)]
 pub struct MasterPlaylist {
     /// The type of the playlist (e.g., HLS or DASH).
     pub playlist_type: PlaylistType,
@@ -12,7 +12,7 @@ pub struct MasterPlaylist {
 }
 
 /// Represents an individual media stream (audio, video, or subtitles) with associated metadata.
-#[derive(Debug, Default, Deserialize, Serialize)]
+#[derive(Clone, Debug, Default, Deserialize, Serialize)]
 pub struct MediaPlaylist {
     /// The bandwidth requirement of the stream in bits per second.
     pub bandwidth: Option<u64>,

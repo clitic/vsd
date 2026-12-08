@@ -8,7 +8,7 @@ on:
 
 env:
   CARGO_TERM_COLOR: always
-  PROTOC_VERSION: "35.0"
+  PROTOC_VERSION: "36.2"
 
 jobs:
   build:
@@ -45,7 +45,7 @@ jobs:
             target
           key: ${{ runner.os }}-cargo-${{ hashFiles('**/Cargo.lock') }}
       - name: Build
-        run: cargo build -p vsd --release --no-default-features --features "capture,license,native-tls"
+        run: cargo build -p vsd --release --no-default-features --features "license,native-tls"
       - name: Set SHORT_SHA
         shell: bash
         run: echo "SHORT_SHA=${GITHUB_SHA::7}" >> $GITHUB_ENV

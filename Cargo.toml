@@ -1,4 +1,3 @@
 [workspace]
-default-members = ["vsd"]
 members = ["vsd", "vsd-gui", "vsd-mp4"]
 resolver = "2"

@@ -3,9 +3,6 @@ mod extract;
 mod merge;
 mod save;
 
-#[cfg(feature = "capture")]
-mod capture;
-
 #[cfg(feature = "license")]
 mod license;
 
@@ -15,9 +12,6 @@ use log::LevelFilter;
 pub use merge::Merge;
 pub use save::Save;
 
-#[cfg(feature = "capture")]
-pub use capture::Capture;
-
 #[cfg(feature = "license")]
 pub use license::License;
 
@@ -26,8 +20,6 @@ use clap::{ArgAction, ColorChoice, Parser, Subcommand};
 
 #[derive(Debug, Clone, Subcommand)]
 pub enum Commands {
-    #[cfg(feature = "capture")]
-    Capture(Capture),
     Decrypt(Decrypt),
     Extract(Extract),
     #[cfg(feature = "license")]
@@ -44,7 +36,6 @@ pub enum Commands {
     long_version = concat!(
         env!("CARGO_PKG_VERSION"), "\n\n",
         "Enabled Features:\n",
-        "capture: ", cfg!(feature = "capture"), "\n",
         "license: ", cfg!(feature = "license"), "\n",
         "rustls-tls: ", cfg!(feature = "rustls-tls"), "\n",
         "native-tls: ", cfg!(feature = "native-tls"), "\n",
@@ -102,8 +93,6 @@ impl Args {
         requestty::symbols::set(symbols);
 
         match self.command {
-            #[cfg(feature = "capture")]
-            Commands::Capture(args) => args.execute().await?,
             Commands::Decrypt(args) => args.execute().await?,
             Commands::Extract(args) => args.execute().await?,
             #[cfg(feature = "license")]

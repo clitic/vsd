@@ -3,7 +3,7 @@ use crate::{
     playlist::{MasterPlaylist, MediaPlaylist, MediaType, PlaylistType},
     utils,
 };
-use dash_mpd::MPD;
+use dash_mpd_core::MPD;
 use reqwest::Url;
 
 pub fn parse_as_master(base_url: &Url, mpd: &MPD) -> MasterPlaylist {

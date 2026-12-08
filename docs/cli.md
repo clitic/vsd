@@ -9,7 +9,6 @@ This document contains cli reference for the `vsd` command-line program.
 ## Command Overview
 
 - [`vsd`↴](#vsd)
-- [`vsd capture`↴](#vsd-capture)
 - [`vsd decrypt`↴](#vsd-decrypt)
 - [`vsd extract`↴](#vsd-extract)
 - [`vsd license`↴](#vsd-license)
@@ -28,7 +27,6 @@ vsd [OPTIONS] <COMMAND>
 
 | Command | Description |
 |---------|-------------|
-| `capture` | Capture playlist requests from a website |
 | `decrypt` | Decrypt CENC encrypted mp4 files |
 | `extract` | Extract subtitles from a fragmented mp4 file |
 | `license` | Request content keys from a license server |
@@ -42,40 +40,6 @@ vsd [OPTIONS] <COMMAND>
 | `--color` | Enable colored output<br>*Possible values:* `auto`, `always`, `never`<br>*Default:* `auto` |
 | `-q, --quiet` | Disable all output except errors |
 | `-v, --verbose` | Enable more detailed logging. Use -v (debug) or -vv (trace) |
-
-[↑ Back to top](#command-overview)
-
-### `vsd capture`
-
-Capture playlist requests from a website.
-
-Requires any one of these browsers:
-
-- [chrome](https://www.google.com/chrome)
-- [chromium](https://www.chromium.org/getting-involved/download-chromium)
-
-This command launches an automated browser instance and listen on network requests. Behavior may vary and it may not work as expected on all websites. This is equivalent to manually doing:
-
-Inspect -> Network -> Fetch/XHR -> Filter by extension -> Copy as cURL (bash)
-
-```
-vsd capture [OPTIONS] <INPUT>
-```
-
-**Arguments:**
-
-- `<INPUT>`: https://.. *(required)*
-
-**Options:**
-
-| Flag | Description |
-|------|-------------|
-| `--cookies` | Launch browser with cookies (netscape cookie file) |
-| `--extensions` | List of file extensions to be filtered out separated by comma<br>*Default:* `.m3u,.m3u8,.mpd,.vtt,.ttml,.srt` |
-| `--headless` | Launch browser in headless mode (without a window) |
-| `--proxy` | Launch browser with a proxy |
-| `--resource-types` | List of resource types to be filtered out separated by comma<br>*Possible values:* `document`, `stylesheet`, `image`, `media`, `font`, `script`, `texttrack`, `xhr`, `fetch`, `prefetch`, `eventsource`, `websocket`, `manifest`, `signedexchange`, `ping`, `cspviolationreport`, `preflight`, `fedcm`, `other`<br>*Default:* `fetch,xhr` |
-| `--save-cookies` | Save browser cookies in cookies.txt (netscape cookie file) |
 
 [↑ Back to top](#command-overview)
 

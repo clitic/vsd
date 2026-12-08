@@ -10,11 +10,11 @@ on:
 
 env:
   CARGO_TERM_COLOR: always
-  ANDROID_NDK_VERSION: "r27d"
-  CARGO_ZIGBUILD_VERSION: "0.22.3"
-  PROTOC_VERSION: "35.0"
-  TERMUX_OPENSSL_VERSION: "3.6.2"
-  ZIG_VERSION: "0.16.0"
+  ANDROID_NDK_VERSION: "r30"
+  CARGO_ZIGBUILD_VERSION: "0.24.1"
+  PROTOC_VERSION: "36.2"
+  TERMUX_OPENSSL_VERSION: "3.6.5"
+  ZIG_VERSION: "0.17.1"
 
 jobs:
   build-linux:
@@ -76,7 +76,7 @@ jobs:
       - name: Add Rust target
         run: rustup target add ${{ matrix.target }}
       - name: Build
-        run: cargo build -p vsd --release --target ${{ matrix.target }} --no-default-features --features "capture,license,native-tls"
+        run: cargo build -p vsd --release --target ${{ matrix.target }} --no-default-features --features "license,native-tls"
       - name: Package
         shell: bash
         run: |
@@ -102,7 +102,7 @@ jobs:
       - name: Add Rust target
         run: rustup target add aarch64-apple-darwin
       - name: Build
-        run: cargo build -p vsd --release --target aarch64-apple-darwin --no-default-features --features "capture,license,native-tls"
+        run: cargo build -p vsd --release --target aarch64-apple-darwin --no-default-features --features "license,native-tls"
       - name: Package
         run: |
           cd target/aarch64-apple-darwin/release

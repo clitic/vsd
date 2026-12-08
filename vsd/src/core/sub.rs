@@ -11,6 +11,7 @@ use reqwest::{Url, header};
 use tokio::{
     fs::{self, File},
     io::AsyncWriteExt,
+    select,
     task::JoinSet,
 };
 use tokio_util::sync::CancellationToken;
@@ -48,6 +49,14 @@ fn detect_codec(codecs: Option<&str>, data: &[u8], ext: &str) -> (&'static str, 
     } else {
         warn!("Stream uses unknown subtitle codec.");
         ("txt", SubtitleType::Unknown)
+    }
+}
+
+struct AbortOnDrop(tokio::task::JoinHandle<()>);
+
+impl Drop for AbortOnDrop {
+    fn drop(&mut self) {
+        self.0.abort();
     }
 }
 
@@ -129,7 +138,7 @@ pub async fn download(
     let remaining = &stream.segments[1..];
 
     if !remaining.is_empty() {
-        let progress_handle = progress.spawn();
+        let progress_handle = AbortOnDrop(progress.spawn());
         let max_threads = config.threads as usize;
         let mut set: JoinSet<Result<(usize, Vec<u8>)>> = JoinSet::new();
         let mut results = vec![None; remaining.len()];
@@ -157,8 +166,13 @@ pub async fn download(
             let query = config.query.clone();
             let range = segment.range.clone();
             let url = base_url.join(&segment.uri)?;
+            let seg_token = token.clone();
 
             set.spawn(async move {
+                if seg_token.is_cancelled() {
+                    return Err(Error::DownloadInterrupted);
+                }
+
                 trace!(
                     "Fetching {} (segment@{})",
                     url,
@@ -174,8 +188,14 @@ pub async fn download(
                     request = request.header(header::RANGE, range);
                 }
 
-                let response = request.send().await?;
-                let bytes = utils::fetch_bytes(response).await?;
+                let response = select! {
+                    _ = seg_token.cancelled() => return Err(Error::DownloadInterrupted),
+                    res = request.send() => res?,
+                };
+                let bytes = select! {
+                    _ = seg_token.cancelled() => return Err(Error::DownloadInterrupted),
+                    res = utils::fetch_bytes(response) => res?,
+                };
                 Ok((i, bytes))
             });
         }
@@ -196,7 +216,7 @@ pub async fn download(
             data.append(&mut bytes);
         }
 
-        progress_handle.abort();
+        drop(progress_handle);
     }
 
     progress.finish();

@@ -4,7 +4,25 @@ version = "0.1.0"
 edition = "2024"
 
 [dependencies]
-gpui-kit = "0.12.0"
+async-channel = "2.5"
+base64 = "0.23"
+blake3 = "1.8"
+chromiumoxide = "0.9.1"
+dirs = "7.0.0"
+gpui-kit = "0.13.0"
+hex = "0.4"
+playready = "0.4.0"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tokio-stream = "0.1"
+widevine = "0.1.0"
+
+[target.'cfg(any(target_os = "windows", target_os = "macos"))'.dependencies]
+vsd = { version = "0.5", path = "../vsd", default-features = false, features = [
+    "native-tls",
+] }
+
+[target.'cfg(not(any(target_os = "windows", target_os = "macos")))'.dependencies]
 vsd = { version = "0.5", path = "../vsd", default-features = false, features = [
     "rustls-tls",
 ] }

@@ -101,7 +101,7 @@ impl FetchedPlaylist {
         match self.playlist_type()? {
             PlaylistType::Dash => {
                 let xml = String::from_utf8_lossy(&self.data);
-                let Ok(mpd) = dash_mpd::parse(&xml) else {
+                let Ok(mpd) = dash_mpd_core::parse(&xml) else {
                     bail!("Unable to parse dash playlist.");
                 };
                 let mut pl = dash::parse_as_master(&self.url, &mpd).sort_streams();

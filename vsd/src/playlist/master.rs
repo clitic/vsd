@@ -55,7 +55,8 @@ impl MasterPlaylist {
         Ok(self)
     }
 
-    pub(crate) fn clip_streams(&mut self, clip: &ClipRange) {
+    /// Trims segments across all streams to fit the given clip time range.
+    pub fn clip_streams(&mut self, clip: &ClipRange) {
         for stream in &mut self.streams {
             let mut start_idx = 0;
             let mut end_idx = stream.segments.len();
@@ -95,7 +96,8 @@ impl MasterPlaylist {
         }
     }
 
-    pub(crate) async fn metadata(
+    /// Collects stream metadata including resolved `default_kid` and PSSH boxes.
+    pub async fn metadata(
         &self,
         config: &PlaylistDownloadConfig,
     ) -> Result<Vec<StreamMetadata>> {
@@ -141,6 +143,7 @@ impl MasterPlaylist {
     }
 }
 
+/// Parsed start/end clip range in seconds.
 pub struct ClipRange {
     start: f32,
     end: Option<f32>,

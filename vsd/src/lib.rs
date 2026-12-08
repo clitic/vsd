@@ -10,7 +10,6 @@
 //!
 //! | Feature | Description |
 //! |-------|-------------|
-//! | `capture` (*default*) | Enables the `capture` sub-command. |
 //! | `license` (*default*) | Enables the `license` sub-command. |
 //! | `rustls-tls` (*default*) | Enables the `rustls` TLS backend for the [reqwest] crate. |
 //! | `native-tls` | Enables the `native-tls` TLS backend for the [reqwest] crate. |

@@ -14,7 +14,33 @@ use url::Url;
 impl MediaPlaylist {
     /// Resolves the absolute path to the local output file for this stream.
     pub(crate) fn path(&self, directory: Option<&PathBuf>) -> PathBuf {
-        let filename = format!("vsd-{}-{}.{}", self.media_type, self.id, self.extension());
+        let detail = match self.media_type {
+            MediaType::Video => self.resolution.map(|(w, h)| format!("{w}x{h}")),
+            MediaType::Audio | MediaType::Subtitles => {
+                self.language.as_deref().and_then(|raw| {
+                    let cleaned: String = raw
+                        .trim()
+                        .chars()
+                        .map(|c| match c {
+                            '/' | '\\' | ':' | '*' | '?' | '"' | '<' | '>' | '|' => '-',
+                            c if c.is_whitespace() || c.is_control() => '-',
+                            c => c,
+                        })
+                        .collect();
+                    (!cleaned.is_empty()).then_some(cleaned)
+                })
+            }
+            MediaType::Undefined => None,
+        };
+        let filename = match detail {
+            Some(tag) => format!(
+                "vsd-{}-{}-{tag}.{}",
+                self.media_type,
+                self.id,
+                self.extension()
+            ),
+            None => format!("vsd-{}-{}.{}", self.media_type, self.id, self.extension()),
+        };
         directory
             .map(|d| d.join(&filename))
             .unwrap_or_else(|| PathBuf::from(filename))

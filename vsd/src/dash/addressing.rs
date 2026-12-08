@@ -5,13 +5,13 @@ use crate::{
     playlist::{Map, Range, Segment},
     utils,
 };
-use dash_mpd::SegmentTemplate;
+use dash_mpd_core::SegmentTemplate;
 use log::debug;
 use reqwest::{Url, header};
 use vsd_mp4::boxes::SidxBox;
 
 pub fn parse_init(
-    initialization: &dash_mpd::Initialization,
+    initialization: &dash_mpd_core::Initialization,
     base_url: &Url,
     template: &Template,
 ) -> Result<Map> {
@@ -26,7 +26,7 @@ pub fn parse_init(
 }
 
 pub fn resolve_segment_list(
-    segment_list: &dash_mpd::SegmentList,
+    segment_list: &dash_mpd_core::SegmentList,
     base_url: &Url,
     template: &Template,
     has_base_url: bool,
@@ -90,7 +90,7 @@ pub fn resolve_segment_template_init(
 }
 
 pub fn resolve_segment_timeline(
-    segment_timeline: &dash_mpd::SegmentTimeline,
+    segment_timeline: &dash_mpd_core::SegmentTimeline,
     base_url: &Url,
     template: &mut Template,
     period_duration_secs: f64,
@@ -189,7 +189,7 @@ pub fn resolve_segment_template_duration(
 }
 
 pub async fn resolve_segment_base(
-    segment_base: &dash_mpd::SegmentBase,
+    segment_base: &dash_mpd_core::SegmentBase,
     base_url: &Url,
     template: &Template,
     config: &PlaylistDownloadConfig,

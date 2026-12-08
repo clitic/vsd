@@ -16,6 +16,7 @@ use std::sync::Arc;
 use tokio::{
     fs::{self, File},
     io::{self, AsyncWriteExt},
+    select,
     task::JoinSet,
 };
 use tokio_util::sync::CancellationToken;
@@ -27,13 +28,23 @@ use vsd_mp4::{
 
 const PNG_HEADER: [u8; 8] = [0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A];
 
+struct AbortOnDrop(tokio::task::JoinHandle<()>);
+
+impl Drop for AbortOnDrop {
+    fn drop(&mut self) {
+        self.0.abort();
+    }
+}
+
 pub async fn download(
     config: &PlaylistDownloadConfig,
     progress: Progress,
     token: &CancellationToken,
     stream: &MediaPlaylist,
 ) -> Result<Stream> {
-    enc::check_unsupported(stream)?;
+    if config.decrypt {
+        enc::check_unsupported(stream)?;
+    }
 
     if let Some(dir) = &config.directory
         && !dir.exists()
@@ -70,7 +81,7 @@ pub async fn download(
     let base_url = stream.uri.parse::<Url>()?;
     let ext = stream.extension();
     let max_threads = config.threads as usize;
-    let progress_handle = progress.spawn();
+    let progress_handle = AbortOnDrop(progress.spawn());
     let temp_dir = temp_file.with_extension("");
     let mut auto_increment_iv = false;
     let mut decrypter = Decrypter::None;
@@ -79,7 +90,16 @@ pub async fn download(
     let init = stream.fetch_init(config).await?;
 
     let default_kid = if let Some(init) = &init {
-        TencBox::from_init(init)?.map(|x| x.default_kid_hex())
+        TencBox::from_init(init)?
+            .and_then(|x| {
+                let kid = x.default_kid_hex();
+                if kid == "00000000000000000000000000000000" {
+                    stream.default_kid()
+                } else {
+                    Some(kid)
+                }
+            })
+            .or_else(|| stream.default_kid())
     } else {
         stream.default_kid()
     };
@@ -209,6 +229,7 @@ pub async fn download(
         let range = segment.range.clone();
         let url = base_url.join(&segment.uri)?;
         let query = config.query.clone();
+        let seg_token = token.clone();
 
         set.spawn(async move {
             let range_label = range
@@ -221,9 +242,15 @@ pub async fn download(
             let mut bytes = None;
 
             for attempt in 0..=max_retries {
+                if seg_token.is_cancelled() {
+                    return Err(Error::DownloadInterrupted);
+                }
                 if attempt > 0 {
                     trace!("ReFetching {} (segment@{})", url, range_label);
-                    tokio::time::sleep(std::time::Duration::from_millis(500)).await;
+                    select! {
+                        _ = seg_token.cancelled() => return Err(Error::DownloadInterrupted),
+                        _ = tokio::time::sleep(std::time::Duration::from_millis(500)) => {}
+                    }
                 }
 
                 let mut request = client.get(url.clone()).query(&*query);
@@ -231,12 +258,21 @@ pub async fn download(
                     request = request.header(header::RANGE, range);
                 }
 
-                match request.send().await {
+                let send_result = select! {
+                    _ = seg_token.cancelled() => return Err(Error::DownloadInterrupted),
+                    res = request.send() => res,
+                };
+
+                match send_result {
                     Ok(response) => {
                         let status = response.status();
 
                         if status.is_success() {
-                            bytes = Some(response.bytes().await?.to_vec());
+                            let body_bytes = select! {
+                                _ = seg_token.cancelled() => return Err(Error::DownloadInterrupted),
+                                res = response.bytes() => res?,
+                            };
+                            bytes = Some(body_bytes.to_vec());
                             break;
                         }
 
@@ -290,7 +326,7 @@ pub async fn download(
         }
     }
 
-    progress_handle.abort();
+    drop(progress_handle);
     progress.finish();
 
     if token.is_cancelled() {

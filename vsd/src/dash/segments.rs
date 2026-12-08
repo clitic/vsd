@@ -11,7 +11,7 @@ use crate::{
     error::{Error, Result},
     playlist::{Key, KeyMethod, MediaPlaylist, Segment},
 };
-use dash_mpd::{AdaptationSet, MPD, Representation};
+use dash_mpd_core::{AdaptationSet, MPD, Representation};
 use log::debug;
 use reqwest::Url;
 

@@ -8,24 +8,23 @@ keywords = ["m3u8", "mpd"]
 license = "MIT OR Apache-2.0"
 name = "vsd"
 repository = "https://github.com/clitic/vsd/tree/main/vsd"
-version = "0.5.0"
+version = "0.6.0"
 readme = "README.md"
 
 [dependencies]
-base64 = "0.22"
+base64 = "0.23"
 blake3 = "1.8"
-chromiumoxide = { version = "0.9.1", optional = true }
 chrono = "0.4"
 clap = { version = "4", features = ["derive", "wrap_help"] }
 colored = "3"
 cookie = "0.18"
-dash-mpd = { version = "0.20", default-features = false }
+dash-mpd-core = "0.1.0"
 glob = "0.3"
 hex = "0.4"
 log = "0.4"
 m3u8-rs = "6.0.0"
-playready = { version = "0.3.0", optional = true }
-requestty = "0.6.3"
+playready = { version = "0.4.0", optional = true }
+requestty = "0.7.0"
 reqwest = { version = "0.13", default-features = false, features = [ # https://docs.rs/crate/reqwest/latest/features
     "charset",      # default
     "http2",        # default
@@ -44,15 +43,13 @@ tokio = { version = "1", features = [
     "rt-multi-thread",
     "signal",
 ] }
-tokio-stream = { version = "0.1", optional = true }
 tokio-util = "0.7"
 url = "2"
 vsd-mp4 = { version = "0.2.1", path = "../vsd-mp4", features = ["full"] }
 widevine = { version = "0.1.0", optional = true }
 
 [features]
-default = ["capture", "license", "rustls-tls"]
-capture = ["dep:chromiumoxide", "dep:tokio-stream"]
+default = ["license", "rustls-tls"]
 license = ["dep:playready", "dep:widevine"]
 rustls-tls = ["reqwest/rustls"]
 native-tls = ["reqwest/native-tls"]

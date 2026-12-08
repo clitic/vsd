@@ -125,9 +125,6 @@ impl_from_other!(
     url::ParseError
 );
 
-#[cfg(feature = "capture")]
-impl_from_other!(chromiumoxide::error::CdpError);
-
 #[cfg(feature = "license")]
 impl_from_other!(playready::Error, widevine::Error);
 

@@ -18,37 +18,6 @@ vsd save "https://media.axprod.net/TestVectors/Hls/not_protected_hls_1080p_h264/
 !!! info "Note for yt-dlp users"
     Unlike `yt-dlp`, which automatically merges streams when possible, `vsd` will only merge the downloaded streams into a single output file if the `-o` / `--output` flag is explicitly specified. Otherwise, each stream is saved as a separate file.
 
-## Capturing Playlists
-
-Use the [capture](https://clitic.github.io/vsd/cli/#vsd-capture) sub-command to launch an automated browser instance, intercept network requests, and extract playlist urls as `curl` commands.
-
-!!! warning "Limitations"
-    This automated capture might not work on all websites, especially those using advanced bot protection or complex authentication. In such cases, you may need to manually extract the playlist url from the network tab of your browser's developer tools.
-
-```bash
-vsd capture "https://bitmovin.com/demos/stream-test"
-```
-
-```
-----------------------------------------
-curl -X GET -H 'Referer: https://bitmovin.com/' -H 'User-Agent: Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/148.0.0.0 Safari/537.36' -H 'sec-ch-ua: "Chromium";v="148", "Google Chrome";v="148", "Not/A)Brand";v="99"' -H 'sec-ch-ua-mobile: ?0' -H 'sec-ch-ua-platform: "Windows"' 'https://cdn.bitmovin.com/content/assets/art-of-motion-dash-hls-progressive/m3u8s/f08e80da-bf1d-4e3d-8899-f0f6155f6efa.m3u8' --compressed
-----------------------------------------
-curl -X GET -H 'Referer: https://bitmovin.com/' -H 'User-Agent: Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/148.0.0.0 Safari/537.36' -H 'sec-ch-ua: "Chromium";v="148", "Google Chrome";v="148", "Not/A)Brand";v="99"' -H 'sec-ch-ua-mobile: ?0' -H 'sec-ch-ua-platform: "Windows"' 'https://cdn.bitmovin.com/content/assets/art-of-motion-dash-hls-progressive/m3u8s/f08e80da-bf1d-4e3d-8899-f0f6155f6efa_video_1080_4800000.m3u8' --compressed
-----------------------------------------
-curl -X GET -H 'Referer: https://bitmovin.com/' -H 'User-Agent: Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/148.0.0.0 Safari/537.36' -H 'sec-ch-ua: "Chromium";v="148", "Google Chrome";v="148", "Not/A)Brand";v="99"' -H 'sec-ch-ua-mobile: ?0' -H 'sec-ch-ua-platform: "Windows"' 'https://cdn.bitmovin.com/content/assets/art-of-motion-dash-hls-progressive/m3u8s/f08e80da-bf1d-4e3d-8899-f0f6155f6efa_audio_1_stereo_128000.m3u8' --compressed
-```
-
-!!! tip "Testing Captured Requests"
-    You can import the generated `curl` commands into API clients like [Hoppscotch](https://hoppscotch.io) to verify that the captured headers successfully retrieve the playlist.
-
-Once the playlist url and required headers are captured, pass them to the save sub-command to download the streams.
-
-```bash
-vsd save -d "https://cdn.bitmovin.com/content/assets/art-of-motion-dash-hls-progressive/m3u8s/f08e80da-bf1d-4e3d-8899-f0f6155f6efa.m3u8" \
-  -H "Referer: https://bitmovin.com/" \
-  -f worstvideo -o output.mp4
-```
-
 ## Downloading DRM Protected Playlists
 
 To download and decrypt DRM protected playlist (e.g. using Widevine or PlayReady), you must obtain the decryption keys. The following examples use test vectors from [Axinom/public-test-vectors](https://github.com/Axinom/public-test-vectors).

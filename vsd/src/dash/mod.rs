@@ -19,7 +19,7 @@ fn parse_locator(s: &str) -> Option<(usize, usize)> {
     Some((a.parse().ok()?, r.parse().ok()?))
 }
 
-fn parse_channels(channels: &[dash_mpd::AudioChannelConfiguration]) -> Option<f32> {
+fn parse_channels(channels: &[dash_mpd_core::AudioChannelConfiguration]) -> Option<f32> {
     channels.first()?.value.as_ref()?.parse().ok()
 }
 
