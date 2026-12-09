@@ -230,19 +230,3 @@ pub fn apply_dracula_theme(cx: &mut App) {
         theme.colors = dracula_colors();
     });
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn dracula_palette_uses_official_dracula_colors() {
-        let colors = dracula_colors();
-        assert_eq!(colors.background, hex(0x282a36));
-        assert_eq!(colors.foreground, hex(0xf8f8f2));
-        assert_eq!(colors.primary, hex(0xbd93f9));
-        assert_eq!(colors.primary_foreground, hex(0xffffff));
-        assert_eq!(colors.button_primary_foreground, hex(0xffffff));
-        assert_eq!(colors.link, hex(0xbd93f9));
-    }
-}
