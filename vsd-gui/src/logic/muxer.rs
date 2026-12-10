@@ -48,6 +48,38 @@ pub fn compute_selection_hash(streams: &[MediaPlaylist]) -> String {
     blake3::hash(joined.as_bytes()).to_hex()[..7].to_owned()
 }
 
+/// Checks whether `selected` can be muxed by ffmpeg and returns the default container extension.
+pub fn default_container_ext(selected: &[MediaPlaylist]) -> Result<&'static str, String> {
+    if selected.is_empty() {
+        return Err("No streams selected.".to_owned());
+    }
+
+    let mut video_count = 0usize;
+    let mut sub_count = 0usize;
+    let mut und_count = 0usize;
+
+    for stream in selected {
+        match stream.media_type {
+            MediaType::Video => video_count += 1,
+            MediaType::Audio => {}
+            MediaType::Subtitles => sub_count += 1,
+            MediaType::Undefined => und_count += 1,
+        }
+    }
+
+    if video_count == 0 {
+        return Err("No video stream selected; streams will not be muxed.".to_owned());
+    }
+    if video_count > 1 {
+        return Err("Multiple video streams selected; streams will not be muxed.".to_owned());
+    }
+    if und_count > 0 {
+        return Err("Undefined media stream selected; streams will not be muxed.".to_owned());
+    }
+
+    Ok(if sub_count > 0 { "mkv" } else { "mp4" })
+}
+
 /// Evaluates muxing rules:
 /// - Must have `decrypt == true` and `merge == true`.
 /// - Exactly 1 video stream and 0 undefined streams:
@@ -75,46 +107,52 @@ pub fn evaluate_mux_plan(
     }
     if !merge {
         return MuxPlan::NoMux {
-            reason: "Segment merging disabled; segments will stay unmuxed.".to_owned(),
+            reason: "FFmpeg muxing disabled; streams will be saved separately.".to_owned(),
         };
     }
 
-    let mut video_count = 0usize;
-    let mut sub_count = 0usize;
-    let mut und_count = 0usize;
-
-    for stream in selected {
-        match stream.media_type {
-            MediaType::Video => video_count += 1,
-            MediaType::Audio => {}
-            MediaType::Subtitles => sub_count += 1,
-            MediaType::Undefined => und_count += 1,
-        }
-    }
-
-    if video_count == 0 {
-        return MuxPlan::NoMux {
-            reason: "No video stream selected; streams will not be muxed.".to_owned(),
-        };
-    }
-    if video_count > 1 {
-        return MuxPlan::NoMux {
-            reason: "Multiple video streams selected; streams will not be muxed.".to_owned(),
-        };
-    }
-    if und_count > 0 {
-        return MuxPlan::NoMux {
-            reason: "Undefined media stream selected; streams will not be muxed.".to_owned(),
-        };
-    }
-
-    let default_ext = if sub_count > 0 { "mkv" } else { "mp4" };
+    let default_ext = match default_container_ext(selected) {
+        Ok(ext) => ext,
+        Err(reason) => return MuxPlan::NoMux { reason },
+    };
     let job_hash = compute_selection_hash(selected);
     let trimmed = user_filename.trim();
 
     let (output_filename, container_ext) = if trimmed.is_empty() {
+        let mut parts = vec!["vsd".to_owned(), job_hash];
+        if let Some((w, h)) = selected
+            .iter()
+            .find(|s| s.media_type == MediaType::Video)
+            .and_then(|s| s.resolution)
+        {
+            parts.push(format!("{w}x{h}"));
+        }
+        for mt in [MediaType::Audio, MediaType::Subtitles] {
+            let mut langs = Vec::new();
+            for stream in selected.iter().filter(|s| s.media_type == mt) {
+                let Some(raw) = stream.language.as_deref() else {
+                    continue;
+                };
+                let cleaned: String = raw
+                    .trim()
+                    .chars()
+                    .map(|c| match c {
+                        '/' | '\\' | ':' | '*' | '?' | '"' | '<' | '>' | '|' => '-',
+                        c if c.is_whitespace() || c.is_control() => '-',
+                        c => c,
+                    })
+                    .collect();
+                if !cleaned.is_empty() && !langs.contains(&cleaned) {
+                    langs.push(cleaned);
+                }
+            }
+            if !langs.is_empty() {
+                parts.push(mt.to_string());
+                parts.extend(langs);
+            }
+        }
         (
-            format!("{job_hash}.{default_ext}"),
+            format!("{}.{default_ext}", parts.join("-")),
             default_ext.to_owned(),
         )
     } else {
@@ -147,51 +185,74 @@ pub fn evaluate_mux_plan(
     }
 }
 
-pub fn default_output_filename(selected: &[MediaPlaylist]) -> String {
-    let job_hash = compute_selection_hash(selected);
-    let has_sub = selected
-        .iter()
-        .any(|s| s.media_type == MediaType::Subtitles);
-    let ext = if has_sub { "mkv" } else { "mp4" };
-    format!("{job_hash}.{ext}")
+/// Validates that a non-empty custom output filename includes a file stem and extension.
+pub fn validate_custom_output_filename(user_filename: &str) -> Result<(), String> {
+    let trimmed = user_filename.trim();
+    if trimmed.is_empty() {
+        return Ok(());
+    }
+    if trimmed.ends_with('/') || trimmed.ends_with('\\') {
+        return Err(
+            "Custom output filename must include a file extension (e.g. .mp4 or .mkv).".to_owned(),
+        );
+    }
+    let path = Path::new(trimmed);
+    let has_valid_stem = path
+        .file_stem()
+        .and_then(|s| s.to_str())
+        .is_some_and(|s| !s.is_empty() && s != "." && s != "..");
+    let has_valid_ext = path
+        .extension()
+        .and_then(|e| e.to_str())
+        .is_some_and(|e| !e.is_empty() && !e.chars().any(char::is_whitespace));
+    if !has_valid_stem || !has_valid_ext {
+        return Err(
+            "Custom output filename must include a file extension (e.g. .mp4 or .mkv).".to_owned(),
+        );
+    }
+    Ok(())
+}
+
+/// Checks whether all selected streams already exist as finished unmuxed files in `temp_dir`.
+pub fn unmuxed_streams_downloaded(selected: &[MediaPlaylist], temp_dir: &Path) -> bool {
+    if selected.is_empty() || !temp_dir.is_dir() {
+        return false;
+    }
+    selected.iter().all(|stream| {
+        let filename = stream.output_filename();
+        if stream.media_type == MediaType::Subtitles {
+            let Some(stem) = Path::new(&filename).file_stem() else {
+                return false;
+            };
+            std::fs::read_dir(temp_dir)
+                .ok()
+                .into_iter()
+                .flatten()
+                .flatten()
+                .any(|entry| {
+                    let path = entry.path();
+                    path.is_file() && path.file_stem() == Some(stem)
+                })
+        } else {
+            temp_dir.join(filename).is_file()
+        }
+    })
 }
 
 pub fn check_output_conflict(output_path: &Path, active_output_paths: &[PathBuf]) -> Option<String> {
-    if output_path.exists() {
+    if active_output_paths.iter().any(|p| p == output_path) {
         return Some(format!(
-            "File '{}' already exists and will not be overwritten.",
+            "File '{}' is already being downloaded.",
             output_path.display()
         ));
     }
-    if active_output_paths.iter().any(|p| p == output_path) {
+    if output_path.exists() {
         return Some(format!(
-            "Another active download already targets '{}'.",
+            "File '{}' is already downloaded.",
             output_path.display()
         ));
     }
     None
-}
-
-pub fn suggest_unique_path(output_path: &Path, active_output_paths: &[PathBuf]) -> PathBuf {
-    let parent = output_path.parent().unwrap_or_else(|| Path::new(""));
-    let stem = output_path
-        .file_stem()
-        .and_then(|s| s.to_str())
-        .filter(|s| !s.is_empty())
-        .unwrap_or("output");
-    let ext = output_path.extension().and_then(|e| e.to_str());
-
-    for n in 1..10_000usize {
-        let filename = match ext {
-            Some(ext) if !ext.is_empty() => format!("{stem} ({n}).{ext}"),
-            _ => format!("{stem} ({n})"),
-        };
-        let candidate = parent.join(filename);
-        if !candidate.exists() && !active_output_paths.iter().any(|p| p == &candidate) {
-            return candidate;
-        }
-    }
-    output_path.to_path_buf()
 }
 
 pub fn build_ffmpeg_args(

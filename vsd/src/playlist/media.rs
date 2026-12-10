@@ -12,8 +12,8 @@ use tokio_util::sync::CancellationToken;
 use url::Url;
 
 impl MediaPlaylist {
-    /// Resolves the absolute path to the local output file for this stream.
-    pub(crate) fn path(&self, directory: Option<&PathBuf>) -> PathBuf {
+    /// Returns the local output filename (`vsd-{type}-{id}[-{res/lang}].{ext}`) for this stream.
+    pub fn output_filename(&self) -> String {
         let detail = match self.media_type {
             MediaType::Video => self.resolution.map(|(w, h)| format!("{w}x{h}")),
             MediaType::Audio | MediaType::Subtitles => {
@@ -32,7 +32,7 @@ impl MediaPlaylist {
             }
             MediaType::Undefined => None,
         };
-        let filename = match detail {
+        match detail {
             Some(tag) => format!(
                 "vsd-{}-{}-{tag}.{}",
                 self.media_type,
@@ -40,7 +40,12 @@ impl MediaPlaylist {
                 self.extension()
             ),
             None => format!("vsd-{}-{}.{}", self.media_type, self.id, self.extension()),
-        };
+        }
+    }
+
+    /// Resolves the absolute path to the local output file for this stream.
+    pub(crate) fn path(&self, directory: Option<&PathBuf>) -> PathBuf {
+        let filename = self.output_filename();
         directory
             .map(|d| d.join(&filename))
             .unwrap_or_else(|| PathBuf::from(filename))

@@ -6,7 +6,7 @@ use gpui_kit::{
     StatefulInteractiveElement as _, Styled, Window,
     assets::IconName as LucideIcon,
     component::{
-        ActiveTheme as _, Icon, Sizable as _, WindowExt as _,
+        ActiveTheme as _, Disableable as _, Icon, Sizable as _, StyledExt as _, WindowExt as _,
         alert::Alert,
         button::{Button, ButtonVariants as _},
         group_box::{GroupBox, GroupBoxVariants as _},
@@ -19,7 +19,6 @@ use gpui_kit::{
     },
     div,
     prelude::FluentBuilder as _,
-    relative,
 };
 
 use crate::{
@@ -222,6 +221,8 @@ impl CaptureView {
             .fill()
             .child(
                 v_flex()
+                    .w_full()
+                    .min_w_0()
                     .gap_3()
                     .child(
                         h_flex()
@@ -272,12 +273,56 @@ impl CaptureView {
 
     fn render_results(&self, cx: &mut Context<Self>) -> AnyElement {
         let cookies_file_fwd = self.cookies.path.clone();
+        let total_count = self.captured_requests.len();
+        let count_label = match total_count {
+            1 => "1 captured".to_owned(),
+            n => format!("{n} captured"),
+        };
 
-        let cards: Vec<AnyElement> = self
+        let header = h_flex()
+            .w_full()
+            .items_center()
+            .justify_between()
+            .gap_3()
+            .flex_wrap()
+            .child(
+                div()
+                    .text_sm()
+                    .font_semibold()
+                    .text_color(cx.theme().foreground)
+                    .child("Captured Playlist Links"),
+            )
+            .child(
+                h_flex()
+                    .items_center()
+                    .gap_3()
+                    .child(
+                        div()
+                            .text_xs()
+                            .text_color(cx.theme().muted_foreground)
+                            .child(count_label),
+                    )
+                    .child(
+                        Button::new("clear-captured-btn")
+                            .ghost()
+                            .xsmall()
+                            .icon(Icon::new(LucideIcon::Trash))
+                            .label("Clear")
+                            .disabled(total_count == 0)
+                            .accessibility_label("Remove all captured links from this list")
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.captured_requests.clear();
+                                cx.notify();
+                            })),
+                    ),
+            );
+
+        let rows: Vec<AnyElement> = self
             .captured_requests
             .iter()
             .rev()
-            .map(|req| {
+            .enumerate()
+            .map(|(row_idx, req)| {
                 let id = req.id;
                 let url_display = req.url.clone();
                 let url_href = req.url.clone();
@@ -287,24 +332,45 @@ impl CaptureView {
                 let fwd_cookies = req.captured_cookies_netscape.clone();
                 let fwd_cookies_file = cookies_file_fwd.clone();
 
-                let card = v_flex()
+                h_flex()
+                    .id(SharedString::from(format!("cap-row-{id}")))
                     .w_full()
                     .min_w_0()
-                    .overflow_hidden()
-                    .gap_2()
-                    .px_4()
-                    .py_3()
-                    .rounded(cx.theme().radius)
-                    .bg(cx.theme().group_box)
+                    .items_center()
+                    .justify_between()
+                    .gap_3()
+                    .px_3()
+                    .py_2()
+                    .when(row_idx > 0, |el| {
+                        el.border_t_1().border_color(cx.theme().border)
+                    })
+                    .bg(cx.theme().background)
+                    .hover(|s| s.bg(cx.theme().list_hover))
                     .child(
-                        h_flex()
-                            .gap_2()
-                            .items_center()
-                            .justify_between()
+                        v_flex()
+                            .flex_1()
+                            .min_w_0()
+                            .gap_1()
+                            .child(
+                                div()
+                                    .id(SharedString::from(format!("cap-link-{id}")))
+                                    .w_full()
+                                    .min_w_0()
+                                    .text_sm()
+                                    .font_medium()
+                                    .text_color(cx.theme().foreground)
+                                    .cursor_pointer()
+                                    .hover(|s| s.text_color(cx.theme().link))
+                                    .on_click(move |_, _, cx| {
+                                        cx.open_url(&url_href);
+                                    })
+                                    .child(url_display),
+                            )
                             .child(
                                 h_flex()
-                                    .gap_2()
                                     .items_center()
+                                    .gap_1p5()
+                                    .flex_wrap()
                                     .child(Tag::secondary().small().child(req.method.clone()))
                                     .child(Tag::secondary().small().child(req.resource_type.clone()))
                                     .child(
@@ -322,134 +388,115 @@ impl CaptureView {
                                                 .child(format!("{} cookie(s)", req.cookie_count)),
                                         )
                                     }),
-                            )
-                            .child(
-                                h_flex()
-                                    .gap_2()
-                                    .items_center()
-                                    .child(
-                                        Button::new(SharedString::from(format!("cap-copy-curl-{id}")))
-                                            .ghost()
-                                            .small()
-                                            .icon(Icon::new(LucideIcon::Copy))
-                                            .tooltip("Copy request as cURL command")
-                                            .accessibility_label("Copy request as cURL command")
-                                            .on_click(move |_, window, cx| {
-                                                cx.write_to_clipboard(ClipboardItem::new_string(curl_copy.clone()));
-                                                window.push_notification(
-                                                    Notification::success("Copied request as cURL command."),
-                                                    cx,
-                                                );
-                                            }),
-                                    )
-                                    .child(
-                                        Button::new(SharedString::from(format!("cap-dl-{id}")))
-                                            .primary()
-                                            .small()
-                                            .icon(Icon::new(LucideIcon::Download))
-                                            .label("Download")
-                                            .on_click(cx.listener(move |this, _, _, cx| {
-                                                this.stop_capture(cx);
-                                                cx.emit(CaptureToSaveEvent {
-                                                    url: fwd_url.clone(),
-                                                    headers: fwd_headers.clone(),
-                                                    cookies_netscape: if fwd_cookies.is_empty() {
-                                                        None
-                                                    } else {
-                                                        Some(fwd_cookies.clone())
-                                                    },
-                                                    cookies_file: fwd_cookies_file.clone(),
-                                                });
-                                            })),
-                                    ),
                             ),
                     )
                     .child(
-                        div()
-                            .id(SharedString::from(format!("cap-link-{id}")))
-                            .w_full()
-                            .min_w_0()
-                            .text_sm()
-                            .text_color(cx.theme().foreground)
-                            .cursor_pointer()
-                            .hover(|s| s.text_color(cx.theme().link))
-                            .on_click(move |_, _, cx| {
-                                cx.open_url(&url_href);
-                            })
-                            .child(url_display),
-                    );
-
-                card_enter(card, SharedString::from(format!("cap-card-{id}")), cx)
+                        h_flex()
+                            .flex_shrink_0()
+                            .items_center()
+                            .gap_1()
+                            .child(
+                                Button::new(SharedString::from(format!("cap-dl-{id}")))
+                                    .ghost()
+                                    .small()
+                                    .icon(Icon::new(LucideIcon::Download))
+                                    .accessibility_label("Send playlist to Save Stream")
+                                    .on_click(cx.listener(move |this, _, _, cx| {
+                                        this.stop_capture(cx);
+                                        cx.emit(CaptureToSaveEvent {
+                                            url: fwd_url.clone(),
+                                            headers: fwd_headers.clone(),
+                                            cookies_netscape: if fwd_cookies.is_empty() {
+                                                None
+                                            } else {
+                                                Some(fwd_cookies.clone())
+                                            },
+                                            cookies_file: fwd_cookies_file.clone(),
+                                        });
+                                    })),
+                            )
+                            .child(
+                                Button::new(SharedString::from(format!("cap-copy-curl-{id}")))
+                                    .ghost()
+                                    .small()
+                                    .icon(Icon::new(LucideIcon::Copy))
+                                    .accessibility_label("Copy request as cURL command")
+                                    .on_click(move |_, window, cx| {
+                                        cx.write_to_clipboard(ClipboardItem::new_string(curl_copy.clone()));
+                                        window.push_notification(
+                                            Notification::success("Copied request as cURL command."),
+                                            cx,
+                                        );
+                                    }),
+                            ),
+                    )
+                    .into_any_element()
             })
             .collect();
 
-        let clear_btn = if self.captured_requests.is_empty() {
-            None
+        let card = if rows.is_empty() {
+            GroupBox::new()
+                .fill()
+                .child(
+                    v_flex()
+                        .w_full()
+                        .min_w_0()
+                        .gap_3()
+                        .child(header)
+                        .child(
+                            div()
+                                .text_xs()
+                                .text_color(cx.theme().muted_foreground)
+                                .child("No playlist requests captured yet. Start Capture and play the video in Chromium."),
+                        ),
+                )
+                .into_any_element()
         } else {
-            Some(
-                Button::new("clear-captured-btn")
-                    .ghost()
-                    .small()
-                    .icon(Icon::new(LucideIcon::Trash))
-                    .label("Clear Captured")
-                    .accessibility_label("Remove all captured links from this list")
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        this.captured_requests.clear();
-                        cx.notify();
-                    }))
-                    .into_any_element(),
-            )
+            v_flex()
+                .w_full()
+                .flex_1()
+                .min_h_0()
+                .min_w_0()
+                .p_4()
+                .gap_3()
+                .rounded(cx.theme().radius)
+                .bg(cx.theme().group_box)
+                .text_color(cx.theme().group_box_foreground)
+                .child(div().flex_shrink_0().child(header))
+                .child(
+                    v_flex()
+                        .id("capture-results-list-scroll")
+                        .w_full()
+                        .flex_1()
+                        .min_h_0()
+                        .min_w_0()
+                        .overflow_y_scrollbar()
+                        .child(
+                            v_flex()
+                                .w_full()
+                                .min_w_0()
+                                .overflow_hidden()
+                                .rounded(cx.theme().radius)
+                                .border_1()
+                                .border_color(cx.theme().border)
+                                .bg(cx.theme().background)
+                                .children(rows),
+                        ),
+                )
+                .into_any_element()
         };
 
-        let has_cards = !cards.is_empty();
-
-        let list_area = v_flex()
-            .id("capture-results-list-scroll")
-            .flex_1()
-            .min_h_0()
-            .w_full()
-            .px_6()
-            .pb_6()
-            .overflow_y_scrollbar()
-            .gap_3()
-            .when(!has_cards, |el| {
-                el.child(
-                    div()
-                        .w_full()
-                        .px_4()
-                        .py_6()
-                        .rounded(cx.theme().radius)
-                        .bg(cx.theme().group_box)
-                        .text_sm()
-                        .text_color(cx.theme().muted_foreground)
-                        .child("No playlist requests captured yet. Start Capture and play the video in Chromium."),
-                )
-            })
-            .children(cards);
-
-        v_flex()
-            .flex_1()
-            .min_h_0()
-            .w_full()
-            .gap_3()
-            .child(
-                h_flex()
-                    .w_full()
-                    .px_6()
-                    .min_h_6()
-                    .items_center()
-                    .justify_between()
-                    .child(
-                        div()
-                            .text_base()
-                            .line_height(relative(1.25))
-                            .text_color(cx.theme().muted_foreground)
-                            .child(format!("Captured Playlist Links ({})", self.captured_requests.len())),
-                    )
-                    .when_some(clear_btn, |el, btn| el.child(btn)),
-            )
-            .child(list_area)
-            .into_any_element()
+        card_enter(
+            div()
+                .w_full()
+                .flex_1()
+                .min_h_0()
+                .flex()
+                .flex_col()
+                .child(card),
+            "capture-links-card",
+            cx,
+        )
     }
 }
 
@@ -459,20 +506,15 @@ impl Render for CaptureView {
             .size_full()
             .flex_1()
             .min_h_0()
-            .pt_6()
+            .p_6()
             .gap_5()
-            .child(
-                v_flex()
-                    .px_6()
-                    .gap_5()
-                    .child(page_header(
-                        "Capture Network Streams",
-                        "Capture .m3u, .m3u8, and .mpd playlist requests with headers and cookies in Chromium.",
-                        None,
-                        cx,
-                    ))
-                    .child(self.render_controls(cx)),
-            )
+            .child(div().flex_shrink_0().child(page_header(
+                "Capture Network Streams",
+                "Capture .m3u, .m3u8, and .mpd playlist requests with headers and cookies in Chromium.",
+                None,
+                cx,
+            )))
+            .child(div().flex_shrink_0().child(self.render_controls(cx)))
             .child(self.render_results(cx))
     }
 }

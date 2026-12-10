@@ -1,8 +1,8 @@
 use serde::{Deserialize, Serialize};
 use std::{
-    collections::{HashMap, HashSet},
+    collections::HashMap,
     fs,
-    path::PathBuf,
+    path::{Path, PathBuf},
     sync::{
         Arc, Mutex,
         atomic::{AtomicBool, Ordering},
@@ -22,7 +22,7 @@ use crate::logic::{
     format_select::summarize_stream,
     muxer::{
         MuxPlan, check_output_conflict, clean_temp_dir, compute_selection_hash, evaluate_mux_plan,
-        run_ffmpeg_mux,
+        run_ffmpeg_mux, unmuxed_streams_downloaded, validate_custom_output_filename,
     },
     settings::{build_http_client, data_dir_path},
 };
@@ -162,7 +162,6 @@ pub struct DownloadJobRequest {
     pub keys: HashMap<String, String>,
     pub decrypt: bool,
     pub merge: bool,
-    pub resume: bool,
     pub retries: u8,
     pub threads: u8,
     pub subs_codec: String,
@@ -210,7 +209,6 @@ struct StoreInner {
     next_id: u64,
     jobs: Vec<DownloadJobSnapshot>,
     active_tokens: HashMap<u64, JobControl>,
-    pending_resumes: HashSet<u64>,
     max_concurrent: usize,
 }
 
@@ -252,7 +250,6 @@ impl DownloadManager {
                 next_id,
                 jobs: persisted,
                 active_tokens: HashMap::new(),
-                pending_resumes: HashSet::new(),
                 max_concurrent: max_concurrent.clamp(1, 5),
             })),
             events_tx,
@@ -279,14 +276,65 @@ impl DownloadManager {
         self.store.lock().unwrap().jobs.clone()
     }
 
-    pub fn active_output_paths(&self, exclude_job_id: Option<u64>) -> Vec<PathBuf> {
+    pub fn check_download_conflict(
+        &self,
+        selected: &[MediaPlaylist],
+        mux_plan: &MuxPlan,
+        download_dir: &Path,
+    ) -> Option<String> {
+        if selected.is_empty() {
+            return None;
+        }
+        let job_hash = compute_selection_hash(selected);
+        let temp_dir = download_dir.join(&job_hash);
         let guard = self.store.lock().unwrap();
-        guard
+        let active_output_paths: Vec<PathBuf> = guard
             .jobs
             .iter()
-            .filter(|j| Some(j.id) != exclude_job_id && j.status.is_active())
+            .filter(|j| j.status.is_active())
             .filter_map(|j| j.mux_plan.output_path().cloned())
-            .collect()
+            .collect();
+        let active_nomux_temp_dir = guard.jobs.iter().any(|j| {
+            j.status.is_active()
+                && matches!(j.mux_plan, MuxPlan::NoMux { .. })
+                && j.temp_dir == temp_dir
+        });
+        let any_active_temp_dir = guard
+            .jobs
+            .iter()
+            .any(|j| j.status.is_active() && j.temp_dir == temp_dir);
+        let completed_nomux_job = guard.jobs.iter().any(|j| {
+            j.status == DownloadStatus::Completed
+                && matches!(j.mux_plan, MuxPlan::NoMux { .. })
+                && j.temp_dir == temp_dir
+                && temp_dir.is_dir()
+        });
+        drop(guard);
+
+        if let MuxPlan::Mux { output_path, .. } = mux_plan
+            && let Some(message) = check_output_conflict(output_path, &active_output_paths)
+        {
+            return Some(message);
+        }
+
+        let active_temp = if matches!(mux_plan, MuxPlan::Mux { .. }) {
+            active_nomux_temp_dir
+        } else {
+            any_active_temp_dir
+        };
+        if active_temp {
+            return Some(format!(
+                "Folder '{}' is already being downloaded.",
+                temp_dir.display()
+            ));
+        }
+        if completed_nomux_job || unmuxed_streams_downloaded(selected, &temp_dir) {
+            return Some(format!(
+                "Folder '{}' is already downloaded.",
+                temp_dir.display()
+            ));
+        }
+        None
     }
 
     pub fn start_job(&self, req: DownloadJobRequest) -> Result<u64, String> {
@@ -303,11 +351,13 @@ impl DownloadManager {
             &req.output_filename,
         );
 
-        if let Some(output_path) = mux_plan.output_path() {
-            let active_paths = self.active_output_paths(None);
-            if let Some(conflict) = check_output_conflict(output_path, &active_paths) {
-                return Err(conflict);
-            }
+        if mux_plan.output_path().is_some() {
+            validate_custom_output_filename(&req.output_filename)?;
+        }
+        if let Some(conflict) =
+            self.check_download_conflict(&req.selected_streams, &mux_plan, &req.download_dir)
+        {
+            return Err(conflict);
         }
 
         let temp_dir = req.download_dir.join(&job_hash);
@@ -398,7 +448,6 @@ impl DownloadManager {
                     changed = true;
                 }
             } else {
-                guard.pending_resumes.remove(&id);
                 if let Some(job) = guard.jobs.iter_mut().find(|j| j.id == id)
                     && job.status == DownloadStatus::Queued
                 {
@@ -433,6 +482,15 @@ impl DownloadManager {
                 if let Some(conflict) = check_output_conflict(output_path, &active) {
                     return Err(conflict);
                 }
+            } else if guard
+                .jobs
+                .iter()
+                .any(|j| j.id != id && j.status.is_active() && j.temp_dir == job.temp_dir)
+            {
+                return Err(format!(
+                    "Folder '{}' is already being downloaded.",
+                    job.temp_dir.display()
+                ));
             }
             if let Some(job) = guard.jobs.iter_mut().find(|j| j.id == id) {
                 job.status = DownloadStatus::Queued;
@@ -446,10 +504,8 @@ impl DownloadManager {
                     }
                 }
             }
-            guard.pending_resumes.insert(id);
         }
 
-        // Force `resume = true` when resuming so partial segments in temp_dir are kept.
         self.emit_and_persist();
         schedule_queued_jobs(self.runtime.handle(), &self.store, &self.events_tx);
         Ok(())
@@ -491,7 +547,6 @@ impl DownloadManager {
             if let Some(ctrl) = guard.active_tokens.remove(&id) {
                 ctrl.token.cancel();
             }
-            guard.pending_resumes.remove(&id);
             let pos = guard.jobs.iter().position(|j| j.id == id);
             pos.map(|ix| guard.jobs.remove(ix).temp_dir)
         };
@@ -529,7 +584,7 @@ impl DownloadManager {
 
 fn take_next_schedulable_jobs(
     guard: &mut StoreInner,
-) -> Vec<(u64, DownloadJobSnapshot, bool, CancellationToken)> {
+) -> Vec<(u64, DownloadJobSnapshot, CancellationToken)> {
     let limit = guard.max_concurrent.max(1);
     let mut to_spawn = Vec::new();
 
@@ -553,8 +608,7 @@ fn take_next_schedulable_jobs(
                 token: token.clone(),
             },
         );
-        let force_resume = guard.pending_resumes.remove(&id);
-        to_spawn.push((id, snapshot, force_resume, token));
+        to_spawn.push((id, snapshot, token));
     }
 
     to_spawn
@@ -569,11 +623,11 @@ fn schedule_queued_jobs(
         let mut guard = store.lock().unwrap();
         take_next_schedulable_jobs(&mut guard)
     };
-    for (id, snapshot, force_resume, token) in batch {
+    for (id, snapshot, token) in batch {
         let store = store.clone();
         let events_tx = events_tx.clone();
         handle.spawn(async move {
-            run_download_job(id, snapshot, force_resume, token, store, events_tx).await;
+            run_download_job(id, snapshot, token, store, events_tx).await;
         });
     }
 }
@@ -716,7 +770,6 @@ fn emit_and_persist_store(
 async fn run_download_job(
     id: u64,
     initial: DownloadJobSnapshot,
-    force_resume: bool,
     token: CancellationToken,
     store: Arc<Mutex<StoreInner>>,
     events_tx: async_channel::Sender<DownloadManagerEvent>,
@@ -786,8 +839,6 @@ async fn run_download_job(
         .decrypt(req.decrypt)
         .directory(&temp_dir)
         .keys(req.keys.clone())
-        .merge(req.merge)
-        .resume(if force_resume { true } else { req.resume })
         .retries(req.retries.clamp(1, 20))
         .threads(req.threads.clamp(1, 16));
 

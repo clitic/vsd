@@ -110,6 +110,11 @@ impl LicenseView {
                 this.submit_license_request(window, cx);
             }
         });
+        let sub_headers = cx.subscribe_in(&headers_input, window, |_this, _, event: &InputEvent, _window, cx| {
+            if matches!(event, InputEvent::Change) {
+                cx.notify();
+            }
+        });
 
         Self {
             download_manager,
@@ -124,7 +129,7 @@ impl LicenseView {
             requesting: false,
             error_message: None,
             last_response: None,
-            _subscriptions: vec![sub_input],
+            _subscriptions: vec![sub_input, sub_headers],
         }
     }
 
@@ -228,13 +233,9 @@ impl LicenseView {
             return;
         }
 
-        let headers = match parse_headers_lines(&self.headers_input.read(cx).value()) {
-            Ok(h) => h,
-            Err(e) => {
-                self.error_message = Some(e);
-                cx.notify();
-                return;
-            }
+        let Ok(headers) = parse_headers_lines(&self.headers_input.read(cx).value()) else {
+            self.headers_input.focus_handle(cx).focus(window, cx);
+            return;
         };
 
         let proxy = match super::validated_global_proxy(cx) {
@@ -296,16 +297,11 @@ impl LicenseView {
             let Ok(res) = rx.recv().await else {
                 return;
             };
-            let _ = this.update_in(cx, |this, window, cx| {
+            let _ = this.update_in(cx, |this, _window, cx| {
                 this.requesting = false;
                 match res {
                     Ok(resp) => {
-                        let key_count = resp.keys.len();
                         this.last_response = Some(resp);
-                        window.push_notification(
-                            Notification::success(format!("Extracted {key_count} content key(s).")),
-                            cx,
-                        );
                     }
                     Err(e) => {
                         this.error_message = Some(e);
@@ -317,36 +313,160 @@ impl LicenseView {
         .detach();
     }
 
-    fn render_form(&self, window: &Window, cx: &mut Context<Self>) -> AnyElement {
-        let input_source = self.input_source.clone();
-        let wv_dev = self.wv_device_input.clone();
-        let pr_dev = self.pr_device_input.clone();
-
-        let (source_paste_btn, wv_paste_btn, pr_paste_btn) = {
-            let make_paste_btn = |id: &'static str, target: Entity<InputState>| {
-                input_paste_button(
-                    id,
-                    false,
-                    cx.listener(move |this, _, window, cx| {
-                        this.paste_into(&target, window, cx);
-                    }),
+    fn render_drm_provider_card(&self, system: DrmSystem, cx: &mut Context<Self>) -> AnyElement {
+        let is_wv = system == DrmSystem::Widevine;
+        let (card_id, title, switch_id, paste_id, browse_id, url_label, device_label, file_prompt, enabled, url_input, device_input) =
+            if is_wv {
+                (
+                    "lic-wv-card",
+                    "Widevine",
+                    "lic-enable-wv",
+                    "paste-license-wv-url-btn",
+                    "lic-browse-wvd",
+                    "Widevine License URL",
+                    "Widevine Device (.wvd)",
+                    "Select Widevine .wvd device",
+                    self.enable_widevine,
+                    &self.wv_url_input,
+                    &self.wv_device_input,
+                )
+            } else {
+                (
+                    "lic-pr-card",
+                    "PlayReady",
+                    "lic-enable-pr",
+                    "paste-license-pr-url-btn",
+                    "lic-browse-prd",
+                    "PlayReady License URL",
+                    "PlayReady Device (.prd)",
+                    "Select PlayReady .prd device",
+                    self.enable_playready,
+                    &self.pr_url_input,
+                    &self.pr_device_input,
                 )
             };
-            (
-                make_paste_btn("paste-license-source-btn", self.input_source.clone()),
-                make_paste_btn("paste-license-wv-url-btn", self.wv_url_input.clone()),
-                make_paste_btn("paste-license-pr-url-btn", self.pr_url_input.clone()),
-            )
-        };
+        let url_target = url_input.clone();
+        let paste_btn = input_paste_button(
+            paste_id,
+            !enabled,
+            cx.listener(move |this, _, window, cx| {
+                this.paste_into(&url_target, window, cx);
+            }),
+        );
+        let dev_target = device_input.clone();
 
         GroupBox::new()
+            .id(card_id)
             .fill()
             .child(
                 v_flex()
+                    .w_full()
+                    .min_w_0()
+                    .gap_3()
+                    .child(
+                        h_flex()
+                            .w_full()
+                            .justify_between()
+                            .items_center()
+                            .child(
+                                div()
+                                    .text_sm()
+                                    .font_semibold()
+                                    .text_color(cx.theme().foreground)
+                                    .child(title),
+                            )
+                            .child(
+                                Switch::new(switch_id)
+                                    .checked(enabled)
+                                    .accessibility_label(format!("Enable {title}"))
+                                    .on_change(cx.listener(move |this, v: &bool, _, cx| {
+                                        if is_wv {
+                                            this.enable_widevine = *v;
+                                        } else {
+                                            this.enable_playready = *v;
+                                        }
+                                        cx.notify();
+                                    })),
+                            ),
+                    )
+                    .child(
+                        v_flex()
+                            .w_full()
+                            .min_w_0()
+                            .gap_1()
+                            .child(field_label(url_label, cx))
+                            .child(
+                                Input::new(url_input)
+                                    .small()
+                                    .disabled(!enabled)
+                                    .suffix(paste_btn),
+                            ),
+                    )
+                    .child(
+                        v_flex()
+                            .w_full()
+                            .min_w_0()
+                            .gap_1()
+                            .child(field_label(device_label, cx))
+                            .child(
+                                h_flex()
+                                    .gap_2()
+                                    .child(
+                                        div().flex_1().min_w_0().child(
+                                            Input::new(device_input)
+                                                .cleanable(enabled)
+                                                .disabled(!enabled)
+                                                .small(),
+                                        ),
+                                    )
+                                    .child(
+                                        Button::new(browse_id)
+                                            .outline()
+                                            .small()
+                                            .label("Browse\u{2026}")
+                                            .disabled(!enabled)
+                                            .on_click(cx.listener(move |_, _, window, cx| {
+                                                LicenseView::browse_path_into(
+                                                    dev_target.clone(),
+                                                    file_prompt,
+                                                    window,
+                                                    cx,
+                                                );
+                                            })),
+                                    ),
+                            ),
+                    ),
+            )
+            .into_any_element()
+    }
+
+    fn render_form(&self, window: &Window, cx: &mut Context<Self>) -> AnyElement {
+        let input_source = self.input_source.clone();
+        let source_target = self.input_source.clone();
+        let source_paste_btn = input_paste_button(
+            "paste-license-source-btn",
+            false,
+            cx.listener(move |this, _, window, cx| {
+                this.paste_into(&source_target, window, cx);
+            }),
+        );
+
+        let headers_error = parse_headers_lines(&self.headers_input.read(cx).value()).err();
+        let wv_card = self.render_drm_provider_card(DrmSystem::Widevine, cx);
+        let pr_card = self.render_drm_provider_card(DrmSystem::PlayReady, cx);
+
+        let source_card = GroupBox::new()
+            .id("lic-source-card")
+            .fill()
+            .child(
+                v_flex()
+                    .w_full()
+                    .min_w_0()
                     .gap_3()
                     .child(
                         h_flex()
                             .gap_2()
+                            .items_center()
                             .child(
                                 div().flex_1().min_w_0().child(
                                     Input::new(&self.input_source)
@@ -366,165 +486,75 @@ impl LicenseView {
                                             cx,
                                         );
                                     })),
-                            ),
-                    )
-                    .child(
-                        h_flex()
-                            .gap_4()
-                            .items_start()
-                            .child(
-                                v_flex()
-                                    .flex_1()
-                                    .min_w_0()
-                                    .gap_2()
-                                    .p_3()
-                                    .rounded(cx.theme().radius)
-                                    .border_1()
-                                    .border_color(cx.theme().border)
-                                    .child(
-                                        h_flex()
-                                            .justify_between()
-                                            .items_center()
-                                            .child(div().text_sm().font_semibold().child("Widevine"))
-                                            .child(
-                                                Switch::new("lic-enable-wv")
-                                                    .checked(self.enable_widevine)
-                                                    .on_change(cx.listener(|this, v: &bool, _, cx| {
-                                                        this.enable_widevine = *v;
-                                                        cx.notify();
-                                                    })),
-                                            ),
-                                    )
-                                    .child(field_label("Widevine License URL", cx))
-                                    .child(
-                                        Input::new(&self.wv_url_input)
-                                            .small()
-                                            .suffix(wv_paste_btn),
-                                    )
-                                    .child(field_label("Widevine Device (.wvd)", cx))
-                                    .child(
-                                        h_flex()
-                                            .gap_2()
-                                            .child(
-                                                div().flex_1().child(
-                                                    Input::new(&self.wv_device_input)
-                                                        .cleanable(true)
-                                                        .small(),
-                                                ),
-                                            )
-                                            .child(
-                                                Button::new("lic-browse-wvd")
-                                                    .outline()
-                                                    .small()
-                                                    .label("Browse\u{2026}")
-                                                    .on_click(cx.listener(move |_, _, window, cx| {
-                                                        LicenseView::browse_path_into(
-                                                            wv_dev.clone(),
-                                                            "Select Widevine .wvd device",
-                                                            window,
-                                                            cx,
-                                                        );
-                                                    })),
-                                            ),
-                                    ),
                             )
                             .child(
-                                v_flex()
-                                    .flex_1()
-                                    .min_w_0()
-                                    .gap_2()
-                                    .p_3()
-                                    .rounded(cx.theme().radius)
-                                    .border_1()
-                                    .border_color(cx.theme().border)
-                                    .child(
-                                        h_flex()
-                                            .justify_between()
-                                            .items_center()
-                                            .child(div().text_sm().font_semibold().child("PlayReady"))
-                                            .child(
-                                                Switch::new("lic-enable-pr")
-                                                    .checked(self.enable_playready)
-                                                    .on_change(cx.listener(|this, v: &bool, _, cx| {
-                                                        this.enable_playready = *v;
-                                                        cx.notify();
-                                                    })),
-                                            ),
-                                    )
-                                    .child(field_label("PlayReady License URL", cx))
-                                    .child(
-                                        Input::new(&self.pr_url_input)
-                                            .small()
-                                            .suffix(pr_paste_btn),
-                                    )
-                                    .child(field_label("PlayReady Device (.prd)", cx))
-                                    .child(
-                                        h_flex()
-                                            .gap_2()
-                                            .child(
-                                                div().flex_1().child(
-                                                    Input::new(&self.pr_device_input)
-                                                        .cleanable(true)
-                                                        .small(),
-                                                ),
-                                            )
-                                            .child(
-                                                Button::new("lic-browse-prd")
-                                                    .outline()
-                                                    .small()
-                                                    .label("Browse\u{2026}")
-                                                    .on_click(cx.listener(move |_, _, window, cx| {
-                                                        LicenseView::browse_path_into(
-                                                            pr_dev.clone(),
-                                                            "Select PlayReady .prd device",
-                                                            window,
-                                                            cx,
-                                                        );
-                                                    })),
-                                            ),
-                                    ),
+                                Button::new("lic-submit-btn")
+                                    .primary()
+                                    .icon(Icon::new(LucideIcon::KeyRound))
+                                    .label(if self.requesting {
+                                        "Requesting Keys"
+                                    } else {
+                                        "Request Keys"
+                                    })
+                                    .loading(self.requesting)
+                                    .disabled(self.requesting || headers_error.is_some())
+                                    .on_click(cx.listener(|this, _, window, cx| {
+                                        this.submit_license_request(window, cx);
+                                    })),
                             ),
-                    )
-                    .child(
-                        v_flex()
-                            .w_full()
-                            .min_w_0()
-                            .gap_1()
-                            .child(field_label("HTTP Headers", cx))
-                            .child(super::headers_textarea(
-                                &self.headers_input,
-                                false,
-                                window,
-                                cx,
-                            )),
                     )
                     .when_some(self.error_message.as_ref(), |el, err| {
                         el.child(
                             Alert::error("lic-error-alert", err.clone())
                                 .with_size(gpui_kit::component::Size::Small),
                         )
-                    })
+                    }),
+            );
+
+        let drm_cards_row = h_flex()
+            .w_full()
+            .min_w_0()
+            .gap_5()
+            .items_start()
+            .child(div().flex_1().min_w_0().child(wv_card))
+            .child(div().flex_1().min_w_0().child(pr_card));
+
+        let headers_card = GroupBox::new()
+            .id("lic-headers-card")
+            .fill()
+            .child(
+                v_flex()
+                    .w_full()
+                    .min_w_0()
+                    .gap_3()
                     .child(
-                        h_flex()
-                            .w_full()
-                            .justify_end()
-                            .child(
-                                Button::new("lic-submit-btn")
-                                    .primary()
-                                    .icon(Icon::new(LucideIcon::KeyRound))
-                                    .label(if self.requesting {
-                                        "Requesting Keys..."
-                                    } else {
-                                        "Request License Keys"
-                                    })
-                                    .loading(self.requesting)
-                                    .disabled(self.requesting)
-                                    .on_click(cx.listener(|this, _, window, cx| {
-                                        this.submit_license_request(window, cx);
-                                    })),
-                            ),
-                    ),
-            )
+                        div()
+                            .text_sm()
+                            .font_semibold()
+                            .text_color(cx.theme().foreground)
+                            .child("HTTP Headers"),
+                    )
+                    .child(super::headers_textarea(
+                        &self.headers_input,
+                        false,
+                        window,
+                        cx,
+                    ))
+                    .when_some(headers_error, |el, err| {
+                        el.child(
+                            Alert::error("lic-headers-error", err)
+                                .with_size(gpui_kit::component::Size::Small),
+                        )
+                    }),
+            );
+
+        v_flex()
+            .w_full()
+            .min_w_0()
+            .gap_5()
+            .child(source_card)
+            .child(drm_cards_row)
+            .child(headers_card)
             .into_any_element()
     }
 
@@ -545,11 +575,9 @@ impl LicenseView {
             .enumerate()
             .map(|(ix, k)| {
                 render_response_entry_row(
-                    SharedString::from(format!("copy-key-{ix}")),
+                    ix,
                     k.system.label(),
                     format!("{}:{}", k.kid, k.key),
-                    "Copy KID:KEY",
-                    "Copied key pair.",
                     true,
                     cx,
                 )
@@ -561,106 +589,115 @@ impl LicenseView {
             .iter()
             .enumerate()
             .map(|(ix, (sys, b64))| {
-                render_response_entry_row(
-                    SharedString::from(format!("copy-pssh-{ix}")),
-                    sys.label(),
-                    b64.clone(),
-                    "Copy PSSH",
-                    "Copied PSSH to clipboard.",
-                    false,
-                    cx,
-                )
+                render_response_entry_row(ix, sys.label(), b64.clone(), false, cx)
             })
             .collect();
 
         let copy_all = all_keys_text.clone();
+        let key_count = key_rows.len();
 
-        let box_el = GroupBox::new()
-            .fill()
-            .title("License Response")
-            .child(
-                v_flex()
-                    .w_full()
-                    .min_w_0()
-                    .gap_3()
-                    .child(
-                        h_flex()
-                            .w_full()
+        let box_el = GroupBox::new().id("lic-results-group").fill().child(
+            v_flex()
+                .w_full()
+                .min_w_0()
+                .gap_3()
+                .child(
+                    h_flex()
+                        .w_full()
+                        .items_center()
+                        .justify_between()
+                        .gap_3()
+                        .flex_wrap()
+                        .child(
+                            div()
+                                .text_sm()
+                                .font_semibold()
+                                .text_color(cx.theme().foreground)
+                                .child("License Response"),
+                        )
+                        .when(!key_rows.is_empty(), |el| {
+                            el.child(
+                                div().flex_shrink_0().child(
+                                    Button::new("lic-copy-all")
+                                        .primary()
+                                        .small()
+                                        .icon(Icon::new(LucideIcon::Copy))
+                                        .label("Copy All")
+                                        .on_click(move |_, window, cx| {
+                                            cx.write_to_clipboard(ClipboardItem::new_string(
+                                                copy_all.clone(),
+                                            ));
+                                            window.push_notification(
+                                                Notification::success(
+                                                    "Copied all KID:KEY pairs to clipboard.",
+                                                ),
+                                                cx,
+                                            );
+                                        }),
+                                ),
+                            )
+                        }),
+                )
+                .when(key_rows.is_empty(), |el| {
+                    el.child(
+                        v_flex()
                             .gap_2()
-                            .items_center()
-                            .justify_between()
-                            .flex_wrap()
                             .child(
                                 div()
-                                    .text_sm()
-                                    .font_medium()
-                                    .text_color(cx.theme().foreground)
-                                    .child("Decryption Keys"),
+                                    .text_xs()
+                                    .text_color(cx.theme().muted_foreground)
+                                    .child("No content decryption keys were returned."),
                             )
-                            .when(!key_rows.is_empty(), |el| {
+                            .when(!resp.warnings.is_empty(), |el| {
                                 el.child(
-                                    div().flex_shrink_0().child(
-                                        Button::new("lic-copy-all")
-                                            .primary()
-                                            .small()
-                                            .icon(Icon::new(LucideIcon::Copy))
-                                            .label("Copy All Keys")
-                                            .on_click(move |_, window, cx| {
-                                                cx.write_to_clipboard(ClipboardItem::new_string(
-                                                    copy_all.clone(),
-                                                ));
-                                                window.push_notification(
-                                                    Notification::success(
-                                                        "Copied all KID:KEY pairs.",
-                                                    ),
-                                                    cx,
-                                                );
-                                            }),
-                                    ),
+                                    Alert::warning("lic-warn-alert", resp.warnings.join("\n"))
+                                        .with_size(gpui_kit::component::Size::Small),
                                 )
                             }),
                     )
-                    .when(key_rows.is_empty(), |el| {
-                        el.child(
-                            v_flex()
-                                .gap_2()
-                                .child(
-                                    div()
-                                        .text_xs()
-                                        .text_color(cx.theme().muted_foreground)
-                                        .child("No content decryption keys were returned."),
-                                )
-                                .when(!resp.warnings.is_empty(), |el| {
-                                    el.child(
-                                        Alert::warning("lic-warn-alert", resp.warnings.join("\n"))
-                                            .with_size(gpui_kit::component::Size::Small),
-                                    )
-                                }),
-                        )
-                    })
-                    .when(!key_rows.is_empty(), |el| {
-                        el.child(v_flex().w_full().min_w_0().gap_2().children(key_rows))
-                    })
-                    .when(!pssh_rows.is_empty(), |el| {
-                        el.child(
-                            v_flex()
-                                .w_full()
-                                .min_w_0()
-                                .gap_2()
-                                .pt_2()
-                                .border_t_1()
-                                .border_color(cx.theme().border)
-                                .child(
-                                    div()
-                                        .text_sm()
-                                        .font_medium()
-                                        .text_color(cx.theme().foreground)
-                                        .child("Raw PSSH Boxes"),
-                                )
-                                .child(v_flex().w_full().min_w_0().gap_2().children(pssh_rows)),
-                        )
-                    }),
-            );
+                })
+                .when(!key_rows.is_empty(), |el| {
+                    el.child(
+                        v_flex()
+                            .w_full()
+                            .min_w_0()
+                            .gap_1p5()
+                            .child(field_label(format!("Decryption Keys ({key_count})"), cx))
+                            .child(
+                                v_flex()
+                                    .w_full()
+                                    .min_w_0()
+                                    .overflow_hidden()
+                                    .rounded(cx.theme().radius)
+                                    .border_1()
+                                    .border_color(cx.theme().border)
+                                    .bg(cx.theme().background)
+                                    .children(key_rows),
+                            ),
+                    )
+                })
+                .when(!pssh_rows.is_empty(), |el| {
+                    let pssh_count = pssh_rows.len();
+                    el.child(
+                        v_flex()
+                            .w_full()
+                            .min_w_0()
+                            .gap_1p5()
+                            .child(field_label(format!("Raw PSSH Boxes ({pssh_count})"), cx))
+                            .child(
+                                v_flex()
+                                    .w_full()
+                                    .min_w_0()
+                                    .overflow_hidden()
+                                    .rounded(cx.theme().radius)
+                                    .border_1()
+                                    .border_color(cx.theme().border)
+                                    .bg(cx.theme().background)
+                                    .children(pssh_rows),
+                            ),
+                    )
+                }),
+        );
 
         card_enter(box_el, "lic-results-card", cx)
     }
@@ -691,14 +728,18 @@ impl Render for LicenseView {
 
 /// Shared monospace key / PSSH row with secondary system tag, truncated value, and copy action.
 fn render_response_entry_row(
-    btn_id: SharedString,
+    row_idx: usize,
     system_label: &'static str,
     value: String,
-    copy_label: &'static str,
-    copy_toast: &'static str,
-    primary_text: bool,
+    is_key: bool,
     cx: &App,
 ) -> AnyElement {
+    let (id_prefix, copy_label, copy_toast) = if is_key {
+        ("copy-key", "Copy KID:KEY", "Copied KID:KEY pair to clipboard.")
+    } else {
+        ("copy-pssh", "Copy PSSH", "Copied PSSH to clipboard.")
+    };
+    let btn_id = SharedString::from(format!("{id_prefix}-{row_idx}"));
     let copy_value = value.clone();
     let text_el = div()
         .flex_1()
@@ -707,12 +748,8 @@ fn render_response_entry_row(
         .whitespace_nowrap()
         .text_ellipsis()
         .font_family(cx.theme().mono_font_family.clone())
-        .map(|el| if primary_text { el.text_sm() } else { el.text_xs() })
-        .text_color(if primary_text {
-            cx.theme().foreground
-        } else {
-            cx.theme().muted_foreground
-        })
+        .map(|el| if is_key { el.text_sm() } else { el.text_xs() })
+        .text_color(cx.theme().foreground)
         .child(value);
 
     h_flex()
@@ -723,10 +760,9 @@ fn render_response_entry_row(
         .justify_between()
         .px_3()
         .py_2()
-        .rounded(cx.theme().radius)
-        .border_1()
-        .border_color(cx.theme().border)
-        .bg(cx.theme().background)
+        .when(row_idx > 0, |el| {
+            el.border_t_1().border_color(cx.theme().border)
+        })
         .child(
             h_flex()
                 .gap_2()
@@ -744,7 +780,7 @@ fn render_response_entry_row(
             div().flex_shrink_0().child(
                 Button::new(btn_id)
                     .ghost()
-                    .xsmall()
+                    .small()
                     .icon(Icon::new(LucideIcon::Copy))
                     .accessibility_label(copy_label)
                     .on_click(move |_, window, cx| {

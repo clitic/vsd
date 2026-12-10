@@ -4,13 +4,13 @@ use std::{
     sync::Arc,
 };
 
+use gpui_kit::assets::IconName as LucideIcon;
 use gpui_kit::{
-    AnyElement, App, AppContext as _, ClipboardItem, Context, Entity, EventEmitter,
-    Focusable as _, InteractiveElement as _, IntoElement, ParentElement, Render, SharedString,
+    AnyElement, App, AppContext as _, ClipboardItem, Context, Entity, EventEmitter, Focusable as _,
+    InteractiveElement as _, IntoElement, ParentElement, Render, SharedString,
     StatefulInteractiveElement as _, Styled, Window,
     component::{
-        ActiveTheme as _, Disableable as _, Icon, Sizable as _, StyledExt as _,
-        WindowExt as _,
+        ActiveTheme as _, Disableable as _, Icon, Sizable as _, StyledExt as _, WindowExt as _,
         alert::Alert,
         button::{Button, ButtonVariants as _},
         checkbox::Checkbox,
@@ -28,17 +28,24 @@ use gpui_kit::{
     prelude::FluentBuilder as _,
     px, rems,
 };
-use gpui_kit::assets::IconName as LucideIcon;
 
 use crate::{
     logic::{
-        downloader::{DownloadJobRequest, DownloadManager, LoadedPlaylist, ParsePlaylistRequest, parse_and_inspect_playlist},
+        downloader::{
+            DownloadJobRequest, DownloadManager, LoadedPlaylist, ParsePlaylistRequest,
+            parse_and_inspect_playlist,
+        },
         drm::{
             DrmSystem, EncryptionSummary, StreamEncryptionInfo, can_start_decrypted_download,
             parse_keys_str, summarize_selected_encryption,
         },
-        format_select::{StreamSummary, format_duration_hms, select_default_streams, summarize_stream},
-        muxer::{MuxPlan, check_output_conflict, compute_selection_hash, default_output_filename, evaluate_mux_plan, suggest_unique_path},
+        format_select::{
+            StreamSummary, format_duration_hms, select_default_streams, summarize_stream,
+        },
+        muxer::{
+            MuxPlan, compute_selection_hash, default_container_ext, evaluate_mux_plan,
+            validate_custom_output_filename,
+        },
         settings::{format_headers_lines, merge_headers, parse_headers_lines},
     },
     ui::{
@@ -63,12 +70,14 @@ pub struct SaveView {
     base_url_input: Entity<InputState>,
     output_input: Entity<InputState>,
     output_user_edited: bool,
+    stashed_output_name: Option<String>,
 
     // Inline extra request options (collapsed by default inside source card)
     options_open: bool,
     headers_input: Entity<TextareaState>,
     cookies_file_input: Entity<InputState>,
     last_default_cookies: Option<PathBuf>,
+    last_download_dir: PathBuf,
     query_input: Entity<InputState>,
     clip_input: Entity<InputState>,
     merge: bool,
@@ -106,23 +115,20 @@ impl SaveView {
 
         let url_input = cx.new(|cx| {
             InputState::new(window, cx)
-                .placeholder("Enter .m3u8 / .mpd playlist URL or browse local file...")
+                .placeholder("https://example.com/playlist.m3u8, .mpd URL, or local playlist file")
         });
-        let base_url_input = cx.new(|cx| {
-            InputState::new(window, cx).placeholder("Optional base URL for relative segments")
-        });
-        let output_input = cx.new(|cx| {
-            InputState::new(window, cx).placeholder("Auto-generated from selected streams hash")
-        });
+        let base_url_input = cx
+            .new(|cx| InputState::new(window, cx).placeholder("https://cdn.example.com/streams/"));
+        let output_input = cx.new(|cx| InputState::new(window, cx).placeholder("Output filename"));
         let headers_input = cx.new(|cx| {
             TextareaState::new(window, cx)
                 .rows(3)
-                .placeholder("Header-Name: value (one per line)")
+                .placeholder("Key: Value (one per line)")
                 .default_value(default_headers)
         });
         let cookies_file_input = cx.new(|cx| {
             InputState::new(window, cx)
-                .placeholder("Optional path to cookies.txt")
+                .placeholder("Path to Netscape cookies.txt")
                 .default_value(
                     settings
                         .defaults
@@ -134,31 +140,42 @@ impl SaveView {
         });
         let query_input = cx.new(|cx| {
             InputState::new(window, cx)
-                .placeholder("key=value&token=...")
+                .placeholder("key=value&token=abc123")
                 .default_value(settings.defaults.query.clone().unwrap_or_default())
         });
-        let clip_input = cx.new(|cx| {
-            InputState::new(window, cx).placeholder("e.g. 00:05:00-00:10:00 or 30s-90s")
-        });
+        let clip_input =
+            cx.new(|cx| InputState::new(window, cx).placeholder("01:00-05:30 or 30-90"));
         let manual_keys_input = cx.new(|cx| {
             TextareaState::new(window, cx)
                 .rows(3)
-                .placeholder("<32-hex-kid>:<32-hex-key> (one per line)")
+                .placeholder("KID:KEY in hex (one per line)")
         });
 
-        let sub_url = cx.subscribe_in(&url_input, window, |this, _, event: &InputEvent, window, cx| {
-            if matches!(event, InputEvent::PressEnter { .. }) && !this.loading_playlist {
-                this.load_playlist(window, cx);
-            }
-        });
-        let sub_out = cx.subscribe_in(&output_input, window, |this, _, event: &InputEvent, _window, cx| {
-            if matches!(event, InputEvent::Change) && !this.output_user_edited {
-                // Only treat user typing as manual edit when a playlist is loaded and
-                // we're not inside our own programmatic sync.
-                if this.loaded.is_some() {
-                    this.output_user_edited = true;
+        let sub_url = cx.subscribe_in(
+            &url_input,
+            window,
+            |this, _, event: &InputEvent, window, cx| {
+                if matches!(event, InputEvent::PressEnter { .. }) && !this.loading_playlist {
+                    this.load_playlist(window, cx);
+                }
+                cx.notify();
+            },
+        );
+        let sub_out = cx.subscribe_in(
+            &output_input,
+            window,
+            |this, _, event: &InputEvent, _window, cx| {
+                if matches!(event, InputEvent::Change) {
+                    if !this.output_user_edited && this.loaded.is_some() {
+                        this.output_user_edited = true;
+                    }
                     cx.notify();
                 }
+            },
+        );
+        let sub_headers = cx.subscribe_in(&headers_input, window, |_this, _, event: &InputEvent, _window, cx| {
+            if matches!(event, InputEvent::Change) {
+                cx.notify();
             }
         });
         let sub_keys = cx.subscribe_in(&manual_keys_input, window, |_this, _, event: &InputEvent, _window, cx| {
@@ -176,10 +193,12 @@ impl SaveView {
             base_url_input,
             output_input,
             output_user_edited: false,
+            stashed_output_name: None,
             options_open: false,
             headers_input,
             cookies_file_input,
             last_default_cookies: settings.defaults.cookies_file.clone(),
+            last_download_dir: settings.effective_download_dir(),
             query_input,
             clip_input,
             merge: settings.defaults.merge,
@@ -193,7 +212,7 @@ impl SaveView {
             stream_summaries: Vec::new(),
             selected_indices: BTreeSet::new(),
             default_selected_indices: BTreeSet::new(),
-            _subscriptions: vec![sub_url, sub_out, sub_keys, sub_settings],
+            _subscriptions: vec![sub_url, sub_out, sub_headers, sub_keys, sub_settings],
         }
     }
 
@@ -217,8 +236,9 @@ impl SaveView {
         self.headers_input
             .update(cx, |s, cx| s.set_value(formatted_headers, window, cx));
         if let Some(path) = cookies_file {
-            self.cookies_file_input
-                .update(cx, |s, cx| s.set_value(path.display().to_string(), window, cx));
+            self.cookies_file_input.update(cx, |s, cx| {
+                s.set_value(path.display().to_string(), window, cx)
+            });
         }
 
         self.attached_headers_count = headers.len();
@@ -237,38 +257,73 @@ impl SaveView {
     }
 
     fn sync_default_output_name(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.output_user_edited {
+        if self.loaded.is_none() {
             return;
         }
         let selected = self.selected_streams();
-        if selected.is_empty() {
-            return;
-        }
         let settings = &cx.global::<SettingsGlobal>().0;
         let download_dir = settings.effective_download_dir();
-        let suggested = match evaluate_mux_plan(&selected, true, self.merge, &download_dir, "") {
-            MuxPlan::Mux { output_filename, .. } => output_filename,
-            MuxPlan::NoMux { .. } => compute_selection_hash(&selected),
-        };
-        let active_paths = self.download_manager.active_output_paths(None);
-        let full = download_dir.join(&suggested);
-        let final_name = if check_output_conflict(&full, &active_paths).is_some() {
-            if let MuxPlan::Mux { .. } = evaluate_mux_plan(&selected, true, self.merge, &download_dir, "") {
-                suggest_unique_path(&full, &active_paths)
-                    .file_name()
-                    .map(|n| n.to_string_lossy().to_string())
-                    .unwrap_or(suggested)
-            } else {
-                suggested
-            }
+
+        let mux_plan = if selected.is_empty() {
+            None
         } else {
-            suggested
+            Some(evaluate_mux_plan(
+                &selected,
+                true,
+                self.merge,
+                &download_dir,
+                "",
+            ))
         };
-        // Temporarily mark `loaded` None around programmatic update? Better: set
-        // `output_user_edited = false` right after setting value.
-        self.output_input
-            .update(cx, |s, cx| s.set_value(final_name, window, cx));
-        self.output_user_edited = false;
+
+        match mux_plan {
+            Some(MuxPlan::Mux {
+                output_filename, ..
+            }) => {
+                if self.output_user_edited {
+                    let restored = self.stashed_output_name.take();
+                    self.output_input.update(cx, |s, cx| {
+                        s.set_placeholder(output_filename, window, cx);
+                        if let Some(val) = restored {
+                            s.set_value(val, window, cx);
+                        }
+                    });
+                    return;
+                }
+
+                self.stashed_output_name = None;
+                self.output_input.update(cx, |s, cx| {
+                    s.set_placeholder(output_filename.clone(), window, cx);
+                    s.set_value(output_filename, window, cx);
+                });
+                self.output_user_edited = false;
+            }
+            other => {
+                let placeholder = match &other {
+                    Some(MuxPlan::NoMux { .. }) => {
+                        let folder = download_dir.join(compute_selection_hash(&selected));
+                        std::path::absolute(&folder)
+                            .unwrap_or(folder)
+                            .display()
+                            .to_string()
+                    }
+                    _ => "Select at least one stream above to enable download.".to_owned(),
+                };
+                let current_val = self.output_input.read(cx).value().to_string();
+                if self.output_user_edited
+                    && self.stashed_output_name.is_none()
+                    && !current_val.is_empty()
+                {
+                    self.stashed_output_name = Some(current_val);
+                }
+                self.output_input.update(cx, |s, cx| {
+                    s.set_placeholder(placeholder, window, cx);
+                    if !s.value().is_empty() {
+                        s.set_value("", window, cx);
+                    }
+                });
+            }
+        }
     }
 
     fn selected_streams(&self) -> Vec<MediaPlaylist> {
@@ -361,8 +416,9 @@ impl SaveView {
                 return;
             };
             let _ = this.update_in(cx, |this, window, cx| {
-                this.url_input
-                    .update(cx, |s, cx| s.set_value(path.display().to_string(), window, cx));
+                this.url_input.update(cx, |s, cx| {
+                    s.set_value(path.display().to_string(), window, cx)
+                });
                 this.load_playlist(window, cx);
             });
         })
@@ -384,8 +440,9 @@ impl SaveView {
                 return;
             };
             let _ = this.update_in(cx, |this, window, cx| {
-                this.cookies_file_input
-                    .update(cx, |s, cx| s.set_value(path.display().to_string(), window, cx));
+                this.cookies_file_input.update(cx, |s, cx| {
+                    s.set_value(path.display().to_string(), window, cx)
+                });
                 cx.notify();
             });
         })
@@ -398,18 +455,17 @@ impl SaveView {
         }
         let input = self.url_input.read(cx).value().trim().to_string();
         if input.is_empty() {
-            self.load_error = Some("Enter a playlist URL or local .m3u8/.mpd path first.".to_string());
+            self.load_error =
+                Some("Enter a playlist URL or local .m3u8/.mpd path first.".to_string());
             cx.notify();
             return;
         }
 
-        let headers = match parse_headers_lines(&self.headers_input.read(cx).value()) {
-            Ok(h) => h,
-            Err(e) => {
-                self.load_error = Some(e);
-                cx.notify();
-                return;
-            }
+        let Ok(headers) = parse_headers_lines(&self.headers_input.read(cx).value()) else {
+            self.options_open = true;
+            self.headers_input.focus_handle(cx).focus(window, cx);
+            cx.notify();
+            return;
         };
         let proxy = match super::validated_global_proxy(cx) {
             Ok(p) => p,
@@ -452,7 +508,6 @@ impl SaveView {
 
         self.loading_playlist = true;
         self.load_error = None;
-        self.output_user_edited = false;
         cx.notify();
 
         let runtime = self.download_manager.runtime().clone();
@@ -478,11 +533,15 @@ impl SaveView {
                             .enumerate()
                             .map(|(i, s)| summarize_stream(i, s))
                             .collect();
-                        let picked: BTreeSet<usize> = select_default_streams(&loaded.master.streams)
-                            .into_iter()
-                            .collect();
+                        let picked: BTreeSet<usize> =
+                            select_default_streams(&loaded.master.streams)
+                                .into_iter()
+                                .collect();
                         this.default_selected_indices = picked.clone();
                         this.selected_indices = picked;
+                        this.merge = cx.global::<SettingsGlobal>().0.defaults.merge;
+                        this.output_user_edited = false;
+                        this.stashed_output_name = None;
                         this.loaded = Some(loaded);
                         this.sync_default_output_name(window, cx);
                     }
@@ -496,7 +555,13 @@ impl SaveView {
         .detach();
     }
 
-    fn set_stream_selected(&mut self, index: usize, selected: bool, window: &mut Window, cx: &mut Context<Self>) {
+    fn set_stream_selected(
+        &mut self,
+        index: usize,
+        selected: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         if selected {
             self.selected_indices.insert(index);
         } else {
@@ -533,22 +598,12 @@ impl SaveView {
         cx.notify();
     }
 
-    fn use_unique_output_name(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(MuxPlan::Mux { output_path, .. }) = self.current_mux_plan(cx) else {
-            return;
-        };
-        let active_paths = self.download_manager.active_output_paths(None);
-        let unique = suggest_unique_path(&output_path, &active_paths);
-        if let Some(name) = unique.file_name() {
-            self.output_user_edited = true;
-            let val = name.to_string_lossy().to_string();
-            self.output_input
-                .update(cx, |s, cx| s.set_value(val, window, cx));
-            cx.notify();
-        }
-    }
-
-    fn start_download_clicked(&mut self, force_encrypted_no_mux: bool, window: &mut Window, cx: &mut Context<Self>) {
+    fn start_download_clicked(
+        &mut self,
+        decrypt: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         if self.loaded.is_none() || self.selected_indices.is_empty() {
             window.push_notification(
                 Notification::warning("Load a playlist and select at least one stream first."),
@@ -557,45 +612,56 @@ impl SaveView {
             return;
         }
 
-        let effective_decrypt = !force_encrypted_no_mux;
-        let effective_merge = if force_encrypted_no_mux { false } else { self.merge };
-
-        let manual_keys_raw = self.manual_keys_input.read(cx).value().trim().to_string();
-        let parsed_res = if manual_keys_raw.is_empty() {
-            Ok(HashMap::new())
-        } else {
-            parse_keys_str(&manual_keys_raw)
-        };
-        if let Err(e) = &parsed_res {
-            window.push_notification(Notification::error(e.clone()), cx);
-            return;
-        }
-
-        let enc = self.encryption_summary();
-        if effective_decrypt && !can_start_decrypted_download(&enc, Some(&parsed_res)) {
-            if let Some(unsupported) = enc.has_unsupported {
-                window.push_notification(
-                    Notification::warning(format!(
-                        "Unsupported encryption ({unsupported}) detected on selected streams. Use 'Download Encrypted (No Mux)' to save raw segments."
-                    )),
-                    cx,
-                );
+        let parsed_keys = if decrypt {
+            let manual_keys_raw = self.manual_keys_input.read(cx).value().trim().to_string();
+            let parsed_res = if manual_keys_raw.is_empty() {
+                Ok(HashMap::new())
+            } else {
+                parse_keys_str(&manual_keys_raw)
+            };
+            if let Err(e) = &parsed_res {
+                window.push_notification(Notification::error(e.clone()), cx);
                 return;
             }
-            window.push_notification(
-                Notification::warning(
-                    "Enter all required decryption keys (KID:KEY) first, or use 'Download Encrypted (No Mux)'.",
-                ),
-                cx,
-            );
-            self.manual_keys_input.focus_handle(cx).focus(window, cx);
-            return;
-        }
-        let Ok(parsed_keys) = parsed_res else {
-            return;
+
+            let enc = self.encryption_summary();
+            if !can_start_decrypted_download(&enc, Some(&parsed_res)) {
+                if let Some(unsupported) = enc.has_unsupported {
+                    window.push_notification(
+                        Notification::warning(format!(
+                            "Unsupported encryption ({unsupported}) detected on selected streams. Use 'Download Encrypted' to save raw segments."
+                        )),
+                        cx,
+                    );
+                    return;
+                }
+                window.push_notification(
+                    Notification::warning(
+                        "Enter all required decryption keys (KID:KEY) first, or use 'Download Encrypted'.",
+                    ),
+                    cx,
+                );
+                self.manual_keys_input.focus_handle(cx).focus(window, cx);
+                return;
+            }
+            let Ok(keys) = parsed_res else {
+                return;
+            };
+            keys
+        } else {
+            HashMap::new()
         };
 
-        self.launch_download_job(parsed_keys, effective_decrypt, effective_merge, window, cx);
+        if decrypt && matches!(self.current_mux_plan(cx), Some(MuxPlan::Mux { .. })) {
+            let user_out = self.output_input.read(cx).value().to_string();
+            if let Err(e) = validate_custom_output_filename(&user_out) {
+                window.push_notification(Notification::error(e), cx);
+                self.output_input.focus_handle(cx).focus(window, cx);
+                return;
+            }
+        }
+
+        self.launch_download_job(parsed_keys, decrypt, self.merge, window, cx);
     }
 
     fn launch_download_job(
@@ -614,12 +680,11 @@ impl SaveView {
             return;
         }
 
-        let headers = match parse_headers_lines(&self.headers_input.read(cx).value()) {
-            Ok(h) => h,
-            Err(e) => {
-                window.push_notification(Notification::error(e), cx);
-                return;
-            }
+        let Ok(headers) = parse_headers_lines(&self.headers_input.read(cx).value()) else {
+            self.options_open = true;
+            self.headers_input.focus_handle(cx).focus(window, cx);
+            cx.notify();
+            return;
         };
         let proxy = match super::validated_global_proxy(cx) {
             Ok(p) => p,
@@ -632,17 +697,16 @@ impl SaveView {
         let settings = cx.global::<SettingsGlobal>().0.clone();
         let download_dir = settings.effective_download_dir();
         let user_out = self.output_input.read(cx).value().to_string();
-        let mux_plan = evaluate_mux_plan(&selected_streams, decrypt, merge, &download_dir, &user_out);
+        let mux_plan =
+            evaluate_mux_plan(&selected_streams, decrypt, merge, &download_dir, &user_out);
 
-        if let Some(out_path) = mux_plan.output_path() {
-            let active_paths = self.download_manager.active_output_paths(None);
-            if let Some(reason) = check_output_conflict(out_path, &active_paths) {
-                window.push_notification(
-                    Notification::warning(format!("{reason} Click 'Use unique name' first.")),
-                    cx,
-                );
-                return;
-            }
+        if let Some(conflict) = self.download_manager.check_download_conflict(
+            &selected_streams,
+            &mux_plan,
+            &download_dir,
+        ) {
+            window.push_notification(Notification::warning(conflict), cx);
+            return;
         }
 
         let selection_hash = compute_selection_hash(&selected_streams);
@@ -670,7 +734,6 @@ impl SaveView {
             keys,
             decrypt,
             merge,
-            resume: settings.defaults.resume,
             retries,
             threads,
             subs_codec,
@@ -708,9 +771,11 @@ impl SaveView {
                     )))
                 })
                 .when_some(self.attached_cookies_netscape.as_ref(), |el, (_, count)| {
-                    el.child(Tag::primary().small().child(format!(
-                        "{count} browser cookie(s) attached from Capture"
-                    )))
+                    el.child(
+                        Tag::primary()
+                            .small()
+                            .child(format!("{count} browser cookie(s) attached from Capture")),
+                    )
                 })
                 .child(
                     Button::new("clear-attached-capture")
@@ -731,6 +796,7 @@ impl SaveView {
                 )
         });
 
+        let headers_error = parse_headers_lines(&self.headers_input.read(cx).value()).err();
         let paste_btn = input_paste_button(
             "paste-save-url-btn",
             false,
@@ -804,8 +870,8 @@ impl SaveView {
                             .flex_1()
                             .min_w_0()
                             .gap_1()
-                            .child(field_label("Query Parameters", cx))
-                            .child(Input::new(&self.query_input).cleanable(true).small()),
+                            .child(field_label("Clip Range", cx))
+                            .child(Input::new(&self.clip_input).cleanable(true).small()),
                     ),
             )
             .child(
@@ -817,8 +883,8 @@ impl SaveView {
                             .flex_1()
                             .min_w_0()
                             .gap_1()
-                            .child(field_label("Clip Range", cx))
-                            .child(Input::new(&self.clip_input).cleanable(true).small()),
+                            .child(field_label("Query Parameters", cx))
+                            .child(Input::new(&self.query_input).cleanable(true).small()),
                     )
                     .child(
                         v_flex()
@@ -853,8 +919,16 @@ impl SaveView {
                     .w_full()
                     .min_w_0()
                     .gap_1()
-                    .child(field_label("HTTP Headers (Name: value per line)", cx))
-                    .child(super::headers_textarea(&self.headers_input, false, window, cx)),
+                    .child(field_label("HTTP Headers", cx))
+                    .child(super::headers_textarea(&self.headers_input, false, window, cx))
+                    .when_some(headers_error.clone(), |el, err| {
+                        el.child(
+                            div().pt_1p5().child(
+                                Alert::error("save-headers-error", err)
+                                    .with_size(gpui_kit::component::Size::Small),
+                            ),
+                        )
+                    }),
             );
 
         let options_section = Collapsible::new()
@@ -875,10 +949,10 @@ impl SaveView {
                             .gap_2()
                             .items_center()
                             .child(
-                                div().flex_1().min_w_0().child(
-                                    Input::new(&self.url_input)
-                                        .suffix(paste_btn),
-                                ),
+                                div()
+                                    .flex_1()
+                                    .min_w_0()
+                                    .child(Input::new(&self.url_input).suffix(paste_btn)),
                             )
                             .child(
                                 Button::new("browse-playlist")
@@ -894,12 +968,12 @@ impl SaveView {
                                     .primary()
                                     .icon(Icon::new(LucideIcon::Search))
                                     .label(if self.loading_playlist {
-                                        "Loading..."
+                                        "Loading Streams"
                                     } else {
                                         "Load Streams"
                                     })
                                     .loading(self.loading_playlist)
-                                    .disabled(self.loading_playlist)
+                                    .disabled(self.loading_playlist || headers_error.is_some())
                                     .on_click(cx.listener(|this, _, window, cx| {
                                         this.load_playlist(window, cx);
                                     })),
@@ -1069,7 +1143,12 @@ impl SaveView {
         let cells: Vec<AnyElement> = match media_type {
             MediaType::Video => vec![
                 Self::stream_header_cell("Resolution", Some(Self::STREAM_COL_PRIMARY_W), false, cx),
-                Self::stream_header_cell("Bandwidth", Some(Self::STREAM_COL_BANDWIDTH_W), false, cx),
+                Self::stream_header_cell(
+                    "Bandwidth",
+                    Some(Self::STREAM_COL_BANDWIDTH_W),
+                    false,
+                    cx,
+                ),
                 Self::stream_header_cell("Codec", Some(Self::STREAM_COL_CODEC_W), false, cx),
                 Self::stream_header_cell("FPS", Some(Self::STREAM_COL_RATE_W), false, cx),
                 Self::stream_header_cell("Default KID", None, false, cx),
@@ -1077,7 +1156,12 @@ impl SaveView {
             ],
             MediaType::Audio => vec![
                 Self::stream_header_cell("Language", Some(Self::STREAM_COL_PRIMARY_W), false, cx),
-                Self::stream_header_cell("Bandwidth", Some(Self::STREAM_COL_BANDWIDTH_W), false, cx),
+                Self::stream_header_cell(
+                    "Bandwidth",
+                    Some(Self::STREAM_COL_BANDWIDTH_W),
+                    false,
+                    cx,
+                ),
                 Self::stream_header_cell("Codec", Some(Self::STREAM_COL_CODEC_W), false, cx),
                 Self::stream_header_cell("Channels", Some(Self::STREAM_COL_RATE_W), false, cx),
                 Self::stream_header_cell("Default KID", None, false, cx),
@@ -1152,7 +1236,11 @@ impl SaveView {
         cx: &App,
     ) -> AnyElement {
         let is_missing = value.is_empty() || value == "-";
-        let display = if value.is_empty() { "-".to_owned() } else { value };
+        let display = if value.is_empty() {
+            "-".to_owned()
+        } else {
+            value
+        };
         let base = if let Some(w) = width {
             div().w(px(w)).flex_shrink_0()
         } else {
@@ -1164,13 +1252,11 @@ impl SaveView {
             .text_ellipsis()
             .child(display);
         text = if is_primary {
-            text.text_sm()
-                .font_medium()
-                .text_color(if is_missing {
-                    cx.theme().muted_foreground
-                } else {
-                    cx.theme().foreground
-                })
+            text.text_sm().font_medium().text_color(if is_missing {
+                cx.theme().muted_foreground
+            } else {
+                cx.theme().foreground
+            })
         } else {
             text.text_xs().text_color(if is_missing {
                 cx.theme().muted_foreground
@@ -1239,31 +1325,86 @@ impl SaveView {
                 };
                 vec![
                     Self::stream_stat_cell(res, Some(Self::STREAM_COL_PRIMARY_W), true, false, cx),
-                    Self::stream_stat_cell(summary.bandwidth_label.clone(), Some(Self::STREAM_COL_BANDWIDTH_W), false, false, cx),
-                    Self::stream_stat_cell(summary.codecs_label.clone(), Some(Self::STREAM_COL_CODEC_W), false, false, cx),
-                    Self::stream_stat_cell(summary.extra_label.clone(), Some(Self::STREAM_COL_RATE_W), false, false, cx),
+                    Self::stream_stat_cell(
+                        summary.bandwidth_label.clone(),
+                        Some(Self::STREAM_COL_BANDWIDTH_W),
+                        false,
+                        false,
+                        cx,
+                    ),
+                    Self::stream_stat_cell(
+                        summary.codecs_label.clone(),
+                        Some(Self::STREAM_COL_CODEC_W),
+                        false,
+                        false,
+                        cx,
+                    ),
+                    Self::stream_stat_cell(
+                        summary.extra_label.clone(),
+                        Some(Self::STREAM_COL_RATE_W),
+                        false,
+                        false,
+                        cx,
+                    ),
                     Self::stream_stat_cell(default_kid, None, false, true, cx),
                 ]
             }
             MediaType::Audio => vec![
-                Self::stream_stat_cell(summary.primary_label.clone(), Some(Self::STREAM_COL_PRIMARY_W), true, false, cx),
-                Self::stream_stat_cell(summary.bandwidth_label.clone(), Some(Self::STREAM_COL_BANDWIDTH_W), false, false, cx),
-                Self::stream_stat_cell(summary.codecs_label.clone(), Some(Self::STREAM_COL_CODEC_W), false, false, cx),
-                Self::stream_stat_cell(summary.extra_label.clone(), Some(Self::STREAM_COL_RATE_W), false, false, cx),
+                Self::stream_stat_cell(
+                    summary.primary_label.clone(),
+                    Some(Self::STREAM_COL_PRIMARY_W),
+                    true,
+                    false,
+                    cx,
+                ),
+                Self::stream_stat_cell(
+                    summary.bandwidth_label.clone(),
+                    Some(Self::STREAM_COL_BANDWIDTH_W),
+                    false,
+                    false,
+                    cx,
+                ),
+                Self::stream_stat_cell(
+                    summary.codecs_label.clone(),
+                    Some(Self::STREAM_COL_CODEC_W),
+                    false,
+                    false,
+                    cx,
+                ),
+                Self::stream_stat_cell(
+                    summary.extra_label.clone(),
+                    Some(Self::STREAM_COL_RATE_W),
+                    false,
+                    false,
+                    cx,
+                ),
                 Self::stream_stat_cell(default_kid, None, false, true, cx),
             ],
             MediaType::Subtitles => vec![
-                Self::stream_stat_cell(summary.primary_label.clone(), Some(Self::STREAM_COL_PRIMARY_W), true, false, cx),
+                Self::stream_stat_cell(
+                    summary.primary_label.clone(),
+                    Some(Self::STREAM_COL_PRIMARY_W),
+                    true,
+                    false,
+                    cx,
+                ),
                 Self::stream_stat_cell(summary.codecs_label.clone(), None, false, false, cx),
             ],
-            MediaType::Undefined => vec![
-                Self::stream_stat_cell(summary.primary_label.clone(), None, true, false, cx),
-            ],
+            MediaType::Undefined => vec![Self::stream_stat_cell(
+                summary.primary_label.clone(),
+                None,
+                true,
+                false,
+                cx,
+            )],
         };
         cells.push(trailing_cell);
 
         h_flex()
-            .id(SharedString::from(format!("stream-row-{}-{}", ix, summary.id)))
+            .id(SharedString::from(format!(
+                "stream-row-{}-{}",
+                ix, summary.id
+            )))
             .w_full()
             .min_w_0()
             .items_center()
@@ -1272,25 +1413,25 @@ impl SaveView {
             .bg(if checked { active_bg } else { default_bg })
             .hover(move |s| s.bg(if checked { active_hover_bg } else { hover_bg }))
             .child(
-                div()
-                    .pl_3()
-                    .py_2()
-                    .flex_shrink_0()
-                    .cursor_pointer()
-                    .child(
-                        Checkbox::new(SharedString::from(format!(
-                            "stream-cb-{}-{}",
-                            ix, summary.id
-                        )))
-                        .checked(checked)
-                        .on_change(cx.listener(move |this, next_checked: &bool, window, cx| {
+                div().pl_3().py_2().flex_shrink_0().cursor_pointer().child(
+                    Checkbox::new(SharedString::from(format!(
+                        "stream-cb-{}-{}",
+                        ix, summary.id
+                    )))
+                    .checked(checked)
+                    .on_change(cx.listener(
+                        move |this, next_checked: &bool, window, cx| {
                             this.set_stream_selected(ix, *next_checked, window, cx);
-                        })),
-                    ),
+                        },
+                    )),
+                ),
             )
             .child(
                 h_flex()
-                    .id(SharedString::from(format!("stream-body-{}-{}", ix, summary.id)))
+                    .id(SharedString::from(format!(
+                        "stream-body-{}-{}",
+                        ix, summary.id
+                    )))
                     .flex_1()
                     .min_w_0()
                     .items_center()
@@ -1315,12 +1456,14 @@ impl SaveView {
         if boxes.len() <= 1 {
             return boxes.first().cloned();
         }
-        if pr_ready && !wv_ready
+        if pr_ready
+            && !wv_ready
             && let Some(found) = boxes.iter().find(|(s, _)| *s == DrmSystem::PlayReady)
         {
             return Some(found.clone());
         }
-        if wv_ready && !pr_ready
+        if wv_ready
+            && !pr_ready
             && let Some(found) = boxes.iter().find(|(s, _)| *s == DrmSystem::Widevine)
         {
             return Some(found.clone());
@@ -1328,13 +1471,182 @@ impl SaveView {
         boxes.first().cloned()
     }
 
-    fn render_output_section(&self, window: &Window, cx: &mut Context<Self>) -> AnyElement {
-        if self.loaded.is_none() {
-            return div().into_any_element();
+    fn render_output_muxing_block(
+        &self,
+        selected: &[MediaPlaylist],
+        mux_possible: bool,
+        show_dl_encrypted_btn: bool,
+        can_download: bool,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let download_dir = cx.global::<SettingsGlobal>().0.effective_download_dir();
+        let mux_plan = self.current_mux_plan(cx);
+        let will_mux = matches!(mux_plan, Some(MuxPlan::Mux { .. }));
+        let user_out = self.output_input.read(cx).value().to_string();
+        let output_ext_error = if will_mux {
+            validate_custom_output_filename(&user_out).err()
+        } else {
+            None
+        };
+        let conflict = if output_ext_error.is_none() {
+            mux_plan.as_ref().and_then(|plan| {
+                self.download_manager
+                    .check_download_conflict(selected, plan, &download_dir)
+            })
+        } else {
+            None
+        };
+        let headers_invalid = parse_headers_lines(&self.headers_input.read(cx).value()).is_err();
+        let enc_blocked = show_dl_encrypted_btn
+            && (headers_invalid
+                || conflict.is_some()
+                || self
+                    .download_manager
+                    .check_download_conflict(
+                        selected,
+                        &MuxPlan::NoMux {
+                            reason: String::new(),
+                        },
+                        &download_dir,
+                    )
+                    .is_some());
+        let can_start_download =
+            !headers_invalid && can_download && output_ext_error.is_none() && conflict.is_none();
+
+        let mode_tag: Option<AnyElement> = mux_plan.as_ref().map(|plan| {
+            let label = match plan {
+                MuxPlan::Mux { container_ext, .. } => container_ext.to_ascii_uppercase(),
+                MuxPlan::NoMux { .. } => "Unmuxed".to_owned(),
+            };
+            Tag::secondary().small().child(label).into_any_element()
+        });
+
+        let mut filename_input = Input::new(&self.output_input)
+            .cleanable(will_mux)
+            .disabled(!will_mux);
+        if will_mux && self.output_user_edited {
+            filename_input = filename_input.suffix(
+                Button::new("reset-output-hash")
+                    .ghost()
+                    .xsmall()
+                    .tab_stop(false)
+                    .icon(Icon::new(LucideIcon::RotateCcw))
+                    .accessibility_label("Reset output filename")
+                    .on_click(cx.listener(|this, _, window, cx| {
+                        this.output_user_edited = false;
+                        this.stashed_output_name = None;
+                        this.sync_default_output_name(window, cx);
+                        cx.notify();
+                    })),
+            );
+        }
+
+        v_flex()
+            .w_full()
+            .min_w_0()
+            .gap_3()
+            .child(
+                h_flex()
+                    .w_full()
+                    .min_w_0()
+                    .items_center()
+                    .justify_between()
+                    .gap_2()
+                    .child(
+                        h_flex()
+                            .items_center()
+                            .gap_2()
+                            .child(
+                                div()
+                                    .text_sm()
+                                    .font_semibold()
+                                    .text_color(cx.theme().foreground)
+                                    .child("Output"),
+                            )
+                            .when_some(mode_tag, |el, tag| el.child(tag)),
+                    )
+                    .child(
+                        div().flex_shrink_0().child(
+                            Switch::new("opt-merge")
+                                .checked(self.merge && mux_possible)
+                                .disabled(!mux_possible)
+                                .accessibility_label("Mux streams")
+                                .on_change(cx.listener(|this, checked: &bool, window, cx| {
+                                    this.merge = *checked;
+                                    this.sync_default_output_name(window, cx);
+                                    cx.notify();
+                                })),
+                        ),
+                    ),
+            )
+            .child(div().w_full().min_w_0().child(filename_input))
+            .when_some(output_ext_error, |el, err| {
+                el.child(
+                    Alert::error("output-ext-error", err)
+                        .with_size(gpui_kit::component::Size::Small),
+                )
+            })
+            .when_some(conflict, |el, conflict| {
+                el.child(
+                    Alert::warning("output-conflict-alert", conflict)
+                        .with_size(gpui_kit::component::Size::Small),
+                )
+            })
+            .child(
+                h_flex()
+                    .w_full()
+                    .min_w_0()
+                    .items_center()
+                    .justify_end()
+                    .flex_wrap()
+                    .gap_2()
+                    .when(show_dl_encrypted_btn, |el| {
+                        el.child(
+                            Button::new("dl-encrypted")
+                                .outline()
+                                .icon(Icon::new(LucideIcon::Lock))
+                                .label("Download Encrypted")
+                                .disabled(enc_blocked)
+                                .on_click(cx.listener(|this, _, window, cx| {
+                                    this.start_download_clicked(false, window, cx);
+                                })),
+                        )
+                    })
+                    .child(
+                        Button::new("start-download-btn")
+                            .primary()
+                            .icon(Icon::new(LucideIcon::Download))
+                            .label("Start Download")
+                            .disabled(!can_start_download)
+                            .on_click(cx.listener(|this, _, window, cx| {
+                                this.start_download_clicked(true, window, cx);
+                            })),
+                    ),
+            )
+            .into_any_element()
+    }
+
+    fn manual_keys_status(&self, cx: &App) -> Option<Result<HashMap<String, String>, String>> {
+        let manual_raw = self.manual_keys_input.read(cx).value().to_string();
+        if manual_raw.trim().is_empty() {
+            None
+        } else {
+            Some(parse_keys_str(&manual_raw))
+        }
+    }
+
+    fn render_decryption_section(
+        &self,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
+        self.loaded.as_ref()?;
+        let enc = self.encryption_summary();
+        if !enc.any_encrypted {
+            return None;
         }
 
         let settings = &cx.global::<SettingsGlobal>().0;
-        let download_dir = settings.effective_download_dir();
         let wv_ready = settings
             .widevine_url
             .as_deref()
@@ -1351,54 +1663,11 @@ impl SaveView {
                 .playready_device
                 .as_ref()
                 .is_some_and(|p| !p.as_os_str().is_empty());
-        let selected = self.selected_streams();
-        let hash = compute_selection_hash(&selected);
-        let temp_path = download_dir.join(&hash);
-        let mux_plan = self.current_mux_plan(cx);
-        let active_paths = self.download_manager.active_output_paths(None);
 
-        let conflict = mux_plan
+        let manual_status = self.manual_keys_status(cx);
+        let manual_error = manual_status
             .as_ref()
-            .and_then(|p| p.output_path())
-            .and_then(|p| check_output_conflict(p, &active_paths));
-
-        let mux_status = match &mux_plan {
-            Some(MuxPlan::Mux {
-                container_ext,
-                output_path,
-                ..
-            }) => Alert::info(
-                "mux-plan-info",
-                format!(
-                    "Will mux to single .{} file: {}",
-                    container_ext,
-                    output_path.display()
-                ),
-            )
-            .with_size(gpui_kit::component::Size::Small),
-            Some(MuxPlan::NoMux { reason }) => Alert::warning(
-                "mux-plan-warn",
-                format!(
-                    "Will NOT mux streams: {reason}. Unmuxed files will be saved in {}",
-                    temp_path.display()
-                ),
-            )
-            .with_size(gpui_kit::component::Size::Small),
-            None => Alert::warning("mux-plan-none", "Select at least one stream.")
-                .with_size(gpui_kit::component::Size::Small),
-        };
-
-        let enc = self.encryption_summary();
-        let show_enc_nomux_btn = enc.any_encrypted && !selected.is_empty();
-        let default_auto_name = default_output_filename(&selected);
-
-        let manual_raw = self.manual_keys_input.read(cx).value().to_string();
-        let manual_status = if manual_raw.trim().is_empty() {
-            None
-        } else {
-            Some(parse_keys_str(&manual_raw))
-        };
-        let manual_error = manual_status.as_ref().and_then(|r| r.as_ref().err().cloned());
+            .and_then(|r| r.as_ref().err().cloned());
         let ready_key_map = manual_status.as_ref().and_then(|r| r.as_ref().ok());
 
         let kid_rows: Vec<AnyElement> = enc
@@ -1418,7 +1687,7 @@ impl SaveView {
                     .justify_between()
                     .gap_2()
                     .px_3()
-                    .py_1p5()
+                    .py_2()
                     .when(row_idx > 0, |el| {
                         el.border_t_1().border_color(cx.theme().border)
                     })
@@ -1430,13 +1699,11 @@ impl SaveView {
                             .gap_2()
                             .when(!sys_labels.is_empty(), |el| {
                                 let label = sys_labels.join(" + ");
-                                el.child(
-                                    div().flex_shrink_0().child(if key_ready {
-                                        Tag::primary().small().child(label)
-                                    } else {
-                                        Tag::secondary().small().child(label)
-                                    }),
-                                )
+                                el.child(div().flex_shrink_0().child(if key_ready {
+                                    Tag::primary().small().child(label)
+                                } else {
+                                    Tag::secondary().small().child(label)
+                                }))
                             })
                             .child(
                                 div()
@@ -1446,7 +1713,7 @@ impl SaveView {
                                     .whitespace_nowrap()
                                     .text_ellipsis()
                                     .font_family(cx.theme().mono_font_family.clone())
-                                    .text_xs()
+                                    .text_sm()
                                     .text_color(cx.theme().foreground)
                                     .child(k.kid.clone()),
                             ),
@@ -1460,7 +1727,7 @@ impl SaveView {
                                 el.child(
                                     Button::new(SharedString::from(format!("req-kid-{}", k.kid)))
                                         .ghost()
-                                        .xsmall()
+                                        .small()
                                         .icon(Icon::new(LucideIcon::KeyRound))
                                         .accessibility_label(format!(
                                             "Request {} keys in License page",
@@ -1477,7 +1744,7 @@ impl SaveView {
                             .child(
                                 Button::new(SharedString::from(format!("copy-req-kid-{}", k.kid)))
                                     .ghost()
-                                    .xsmall()
+                                    .small()
                                     .icon(Icon::new(LucideIcon::Copy))
                                     .accessibility_label("Copy KID")
                                     .on_click(move |_, window, cx| {
@@ -1495,11 +1762,10 @@ impl SaveView {
             })
             .collect();
 
-        let show_manual_keys = enc.any_encrypted
-            && enc.has_unsupported.is_none()
-            && (enc.has_cenc || !enc.required_kids.is_empty() || !manual_raw.trim().is_empty());
-        let can_download =
-            !selected.is_empty() && can_start_decrypted_download(&enc, manual_status.as_ref());
+        let show_manual_keys = enc.has_unsupported.is_none()
+            && (enc.has_cenc || !enc.required_kids.is_empty() || manual_status.is_some());
+        let kid_count = kid_rows.len();
+        let manual_key_count = ready_key_map.map_or(0, |m| m.len());
 
         let box_el = GroupBox::new().fill().child(
             v_flex()
@@ -1511,197 +1777,118 @@ impl SaveView {
                         .text_sm()
                         .font_semibold()
                         .text_color(cx.theme().foreground)
-                        .child(if enc.any_encrypted {
-                            "Decryption & Output"
-                        } else {
-                            "Output & Muxing"
-                        }),
+                        .child("Decryption"),
                 )
-                .when(enc.any_encrypted, |el| {
-                    el.when_some(enc.has_unsupported.as_ref(), |el, unsupported| {
-                        el.child(
-                            Alert::warning(
-                                "encrypted-unsupported-alert",
-                                format!(
-                                    "Unsupported encryption ({unsupported}). Use 'Download Encrypted (No Mux)' to save raw segments."
-                                ),
-                            )
-                            .with_size(gpui_kit::component::Size::Small),
+                .when_some(enc.has_unsupported.as_ref(), |el, unsupported| {
+                    el.child(
+                        Alert::warning(
+                            "encrypted-unsupported-alert",
+                            format!(
+                                "Unsupported encryption ({unsupported}). Use 'Download Encrypted' to save raw segments."
+                            ),
                         )
-                    })
-                    .when(
-                        enc.has_hls_aes && !enc.has_cenc && enc.has_unsupported.is_none(),
-                        |el| {
-                            el.child(
-                                div()
-                                    .text_xs()
-                                    .text_color(cx.theme().muted_foreground)
-                                    .child("HLS encryption will be decrypted automatically during download."),
-                            )
-                        },
+                        .with_size(gpui_kit::component::Size::Small),
                     )
-                    .when(!kid_rows.is_empty(), |el| {
-                        el.child(
-                            v_flex()
-                                .w_full()
-                                .min_w_0()
-                                .gap_1p5()
-                                .child(field_label("Required Key IDs", cx))
-                                .child(
-                                    v_flex()
-                                        .w_full()
-                                        .min_w_0()
-                                        .overflow_hidden()
-                                        .rounded(cx.theme().radius)
-                                        .border_1()
-                                        .border_color(cx.theme().border)
-                                        .bg(cx.theme().background)
-                                        .children(kid_rows),
-                                ),
-                        )
-                    })
-                    .when(!enc.probe_errors.is_empty(), |el| {
+                })
+                .when(
+                    enc.has_hls_aes && !enc.has_cenc && enc.has_unsupported.is_none(),
+                    |el| {
                         el.child(
                             div()
                                 .text_xs()
                                 .text_color(cx.theme().muted_foreground)
-                                .child(format!("Note: {}", enc.probe_errors.join("; "))),
+                                .child("HLS encryption will be decrypted automatically during download."),
                         )
-                    })
-                    .when(show_manual_keys, |el| {
-                        el.child(
-                            v_flex()
-                                .w_full()
-                                .min_w_0()
-                                .gap_1()
-                                .child(field_label("Manual Decryption Keys (KID:KEY)", cx))
-                                .child(super::multiline_textarea(
-                                    &self.manual_keys_input,
-                                    false,
-                                    window,
-                                    cx,
-                                ))
-                                .when_some(manual_error, |el, err| {
-                                    el.child(
-                                        div().pt_1p5().child(
-                                            Alert::error("manual-keys-error", err)
-                                                .with_size(gpui_kit::component::Size::Small),
-                                        ),
-                                    )
-                                }),
-                        )
-                    })
-                    .child(div().w_full().border_t_1().border_color(cx.theme().border))
-                })
-                .child(
-                    Switch::new("opt-merge")
-                        .checked(self.merge)
-                        .label("Mux streams")
-                        .on_change(cx.listener(|this, checked: &bool, window, cx| {
-                            this.merge = *checked;
-                            this.sync_default_output_name(window, cx);
-                            cx.notify();
-                        })),
+                    },
                 )
-                .child(
-                    v_flex()
-                        .gap_1()
-                        .child(field_label("Output Filename (in muxed downloads directory)", cx))
-                        .child(
-                            h_flex()
-                                .gap_2()
-                                .items_center()
-                                .child(
-                                    div()
-                                        .flex_1()
-                                        .min_w_0()
-                                        .child(Input::new(&self.output_input).cleanable(true).small()),
-                                )
-                                .child(
-                                    Button::new("reset-output-hash")
-                                        .ghost()
-                                        .small()
-                                        .label(format!("Reset ({default_auto_name})"))
-                                        .on_click(cx.listener(|this, _, window, cx| {
-                                            this.output_user_edited = false;
-                                            this.sync_default_output_name(window, cx);
-                                            cx.notify();
-                                        })),
-                                ),
-                        ),
-                )
-                .child(mux_status)
-                .child(
-                    div()
-                        .text_xs()
-                        .text_color(cx.theme().muted_foreground)
-                        .child(format!(
-                            "Temp & unmuxed folder: {}   |   Muxed folder: {}",
-                            temp_path.display(),
-                            download_dir.display()
-                        )),
-                )
-                .when_some(conflict, |el, msg| {
+                .when(!kid_rows.is_empty(), |el| {
                     el.child(
-                        h_flex()
-                            .gap_2()
-                            .items_center()
+                        v_flex()
+                            .w_full()
+                            .min_w_0()
+                            .gap_1p5()
+                            .child(field_label(format!("Required Key IDs ({kid_count})"), cx))
                             .child(
-                                div()
-                                    .flex_1()
-                                    .child(
-                                        Alert::warning("output-conflict-alert", msg)
-                                            .with_size(gpui_kit::component::Size::Small),
-                                    ),
-                            )
-                            .child(
-                                Button::new("use-unique-output")
-                                    .outline()
-                                    .small()
-                                    .label("Use Unique Name")
-                                    .on_click(cx.listener(|this, _, window, cx| {
-                                        this.use_unique_output_name(window, cx);
-                                    })),
+                                v_flex()
+                                    .w_full()
+                                    .min_w_0()
+                                    .overflow_hidden()
+                                    .rounded(cx.theme().radius)
+                                    .border_1()
+                                    .border_color(cx.theme().border)
+                                    .bg(cx.theme().background)
+                                    .children(kid_rows),
                             ),
                     )
                 })
-                .child(
-                    h_flex()
-                        .gap_3()
-                        .justify_end()
-                        .items_center()
-                        .when(show_enc_nomux_btn, |el| {
-                            el.child(
-                                Button::new("dl-encrypted-nomux")
-                                    .outline()
-                                    .icon(Icon::new(LucideIcon::Lock))
-                                    .label("Download Encrypted (No Mux)")
-                                    .disabled(selected.is_empty())
-                                    .on_click(cx.listener(|this, _, window, cx| {
-                                        this.start_download_clicked(true, window, cx);
-                                    })),
-                            )
-                        })
-                        .child(
-                            Button::new("start-download-btn")
-                                .primary()
-                                .icon(Icon::new(LucideIcon::Download))
-                                .label("Start Download")
-                                .disabled(!can_download)
-                                .on_click(cx.listener(|this, _, window, cx| {
-                                    this.start_download_clicked(false, window, cx);
-                                })),
-                        ),
-                ),
+                .when(!enc.probe_errors.is_empty(), |el| {
+                    el.child(
+                        div()
+                            .text_xs()
+                            .text_color(cx.theme().muted_foreground)
+                            .child(format!("Note: {}", enc.probe_errors.join("; "))),
+                    )
+                })
+                .when(show_manual_keys, |el| {
+                    el.child(
+                        v_flex()
+                            .w_full()
+                            .min_w_0()
+                            .gap_1()
+                            .child(field_label(
+                                format!("Decryption Keys ({manual_key_count})"),
+                                cx,
+                            ))
+                            .child(super::multiline_textarea(
+                                &self.manual_keys_input,
+                                false,
+                                window,
+                                cx,
+                            ))
+                            .when_some(manual_error, |el, err| {
+                                el.child(
+                                    div().pt_1p5().child(
+                                        Alert::error("manual-keys-error", err)
+                                            .with_size(gpui_kit::component::Size::Small),
+                                    ),
+                                )
+                            }),
+                    )
+                }),
         );
 
-        card_enter(box_el, "save-output-card", cx)
+        Some(card_enter(box_el, "save-decryption-card", cx))
+    }
+
+    fn render_output_section(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        self.loaded.as_ref()?;
+
+        let selected = self.selected_streams();
+        let mux_possible = default_container_ext(&selected).is_ok();
+        let enc = self.encryption_summary();
+        let show_dl_encrypted_btn = enc.any_encrypted && !selected.is_empty();
+        let manual_status = self.manual_keys_status(cx);
+        let can_download =
+            !selected.is_empty() && can_start_decrypted_download(&enc, manual_status.as_ref());
+
+        let output_block = self.render_output_muxing_block(
+            &selected,
+            mux_possible,
+            show_dl_encrypted_btn,
+            can_download,
+            cx,
+        );
+
+        let box_el = GroupBox::new().fill().child(output_block);
+        Some(card_enter(box_el, "save-output-card", cx))
     }
 }
 
 impl Render for SaveView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let current_default = cx.global::<SettingsGlobal>().0.defaults.cookies_file.clone();
+        let settings = &cx.global::<SettingsGlobal>().0;
+        let current_default = settings.defaults.cookies_file.clone();
+        let current_download_dir = settings.effective_download_dir();
         sync_default_cookies_input(
             &self.cookies_file_input,
             &mut self.last_default_cookies,
@@ -1709,6 +1896,10 @@ impl Render for SaveView {
             window,
             cx,
         );
+        if self.last_download_dir != current_download_dir {
+            self.last_download_dir = current_download_dir;
+            self.sync_default_output_name(window, cx);
+        }
 
         let content = v_flex()
             .id("save-view-scroll")
@@ -1719,14 +1910,17 @@ impl Render for SaveView {
             .p_6()
             .gap_5()
             .child(page_header(
-                "Save Stream",
-                "Inspect playlists, preview container muxing, handle DRM keys, and launch resumable downloads.",
+                "Save Streams",
+                "Load .m3u, .m3u8, or .mpd playlists, pick streams to download, and supply decryption keys when needed.",
                 None,
                 cx,
             ))
             .child(self.render_source_card(window, cx))
             .child(self.render_streams_section(cx))
-            .child(self.render_output_section(window, cx));
+            .when_some(self.render_decryption_section(window, cx), |el, card| {
+                el.child(card)
+            })
+            .when_some(self.render_output_section(cx), |el, card| el.child(card));
 
         v_flex().size_full().flex_1().min_h_0().child(content)
     }

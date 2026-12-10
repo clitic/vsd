@@ -129,6 +129,9 @@ impl VsdApp {
                         this.downloads_view.update(cx, |view, cx| {
                             view.set_snapshots(snapshots, cx);
                         });
+                        this.save_view.update(cx, |_, cx| {
+                            cx.notify();
+                        });
                         cx.notify();
                     }
                     DownloadManagerEvent::JobCompleted { title, output, .. } => {
