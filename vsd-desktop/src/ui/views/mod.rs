@@ -377,3 +377,94 @@ pub fn headers_textarea(
 ) -> gpui_kit::AnyElement {
     multiline_textarea(state, disabled, window, cx)
 }
+
+/// Shared `HTTP Headers` label, multi-line textarea, and inline parse error alert.
+pub fn headers_field(
+    state: &gpui_kit::Entity<TextareaState>,
+    error_id: impl Into<SharedString>,
+    error: Option<String>,
+    window: &gpui_kit::Window,
+    cx: &gpui_kit::App,
+) -> gpui_kit::AnyElement {
+    use gpui_kit::{component::alert::Alert, prelude::FluentBuilder as _};
+
+    let error_id: SharedString = error_id.into();
+    v_flex()
+        .w_full()
+        .min_w_0()
+        .gap_1()
+        .child(field_label("HTTP Headers", cx))
+        .child(headers_textarea(state, false, window, cx))
+        .when_some(error, |el, err| {
+            el.child(
+                div().pt_1p5().child(
+                    Alert::error(error_id, err).with_size(gpui_kit::component::Size::Small),
+                ),
+            )
+        })
+        .into_any_element()
+}
+
+/// Collapsible `Extra Options` toggle row and container shared by Save and License forms.
+pub fn extra_options_collapsible(
+    toggle_id: impl Into<SharedString>,
+    motion_id: impl Into<SharedString>,
+    open: bool,
+    on_toggle: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+    content: AnyElement,
+    cx: &App,
+) -> AnyElement {
+    use gpui_kit::{
+        InteractiveElement as _, StatefulInteractiveElement as _,
+        component::collapsible::Collapsible,
+    };
+
+    let toggle_id: SharedString = toggle_id.into();
+    let motion_id: SharedString = motion_id.into();
+    let chev = if open {
+        LucideIcon::ChevronDown
+    } else {
+        LucideIcon::ChevronRight
+    };
+
+    let toggle = h_flex()
+        .id(toggle_id)
+        .w_full()
+        .justify_between()
+        .items_center()
+        .pt_2()
+        .border_t_1()
+        .border_color(cx.theme().border)
+        .cursor_pointer()
+        .on_click(on_toggle)
+        .child(
+            h_flex()
+                .gap_1p5()
+                .items_center()
+                .child(
+                    Icon::new(chev)
+                        .small()
+                        .text_color(cx.theme().muted_foreground),
+                )
+                .child(
+                    div()
+                        .text_xs()
+                        .font_medium()
+                        .text_color(cx.theme().muted_foreground)
+                        .child("Extra Options"),
+                ),
+        )
+        .child(
+            div()
+                .text_xs()
+                .text_color(cx.theme().muted_foreground)
+                .child(if open { "Hide" } else { "Show" }),
+        );
+
+    Collapsible::new()
+        .open(open)
+        .motion_id(motion_id)
+        .child(toggle)
+        .content(content)
+        .into_any_element()
+}

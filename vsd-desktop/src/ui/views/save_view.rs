@@ -14,7 +14,6 @@ use gpui_kit::{
         alert::Alert,
         button::{Button, ButtonVariants as _},
         checkbox::Checkbox,
-        collapsible::Collapsible,
         group_box::{GroupBox, GroupBoxVariants as _},
         h_flex,
         input::{Input, InputEvent, InputState, TextareaState},
@@ -52,8 +51,9 @@ use crate::{
         SettingsGlobal,
         motion::card_enter,
         views::{
-            DownloadQueuedEvent, SaveToLicenseEvent, field_label, input_paste_button, page_header,
-            paste_clipboard_into_input, sync_default_cookies_input,
+            DownloadQueuedEvent, SaveToLicenseEvent, extra_options_collapsible, field_label,
+            headers_field, input_paste_button, page_header, paste_clipboard_into_input,
+            sync_default_cookies_input,
         },
     },
 };
@@ -833,49 +833,6 @@ impl SaveView {
             }),
         );
 
-        let chev = if self.options_open {
-            LucideIcon::ChevronDown
-        } else {
-            LucideIcon::ChevronRight
-        };
-
-        let options_toggle = h_flex()
-            .id("save-options-toggle")
-            .w_full()
-            .justify_between()
-            .items_center()
-            .pt_2()
-            .border_t_1()
-            .border_color(cx.theme().border)
-            .cursor_pointer()
-            .on_click(cx.listener(|this, _, _, cx| {
-                this.options_open = !this.options_open;
-                cx.notify();
-            }))
-            .child(
-                h_flex()
-                    .gap_1p5()
-                    .items_center()
-                    .child(
-                        Icon::new(chev)
-                            .small()
-                            .text_color(cx.theme().muted_foreground),
-                    )
-                    .child(
-                        div()
-                            .text_xs()
-                            .font_medium()
-                            .text_color(cx.theme().muted_foreground)
-                            .child("Extra Options"),
-                    ),
-            )
-            .child(
-                div()
-                    .text_xs()
-                    .text_color(cx.theme().muted_foreground)
-                    .child(if self.options_open { "Hide" } else { "Show" }),
-            );
-
         let options_fields = v_flex()
             .w_full()
             .min_w_0()
@@ -942,28 +899,26 @@ impl SaveView {
                             ),
                     ),
             )
-            .child(
-                v_flex()
-                    .w_full()
-                    .min_w_0()
-                    .gap_1()
-                    .child(field_label("HTTP Headers", cx))
-                    .child(super::headers_textarea(&self.headers_input, false, window, cx))
-                    .when_some(headers_error.clone(), |el, err| {
-                        el.child(
-                            div().pt_1p5().child(
-                                Alert::error("save-headers-error", err)
-                                    .with_size(gpui_kit::component::Size::Small),
-                            ),
-                        )
-                    }),
-            );
+            .child(headers_field(
+                &self.headers_input,
+                "save-headers-error",
+                headers_error.clone(),
+                window,
+                cx,
+            ))
+            .into_any_element();
 
-        let options_section = Collapsible::new()
-            .open(self.options_open)
-            .motion_id("save-options-collapsible")
-            .child(options_toggle)
-            .content(options_fields);
+        let options_section = extra_options_collapsible(
+            "save-options-toggle",
+            "save-options-collapsible",
+            self.options_open,
+            cx.listener(|this, _, _, cx| {
+                this.options_open = !this.options_open;
+                cx.notify();
+            }),
+            options_fields,
+            cx,
+        );
 
         GroupBox::new()
             .fill()

@@ -30,7 +30,10 @@ use crate::{
     ui::{
         SettingsGlobal,
         motion::card_enter,
-        views::{field_label, input_paste_button, page_header, paste_clipboard_into_input},
+        views::{
+            extra_options_collapsible, field_label, headers_field, input_paste_button, page_header,
+            paste_clipboard_into_input,
+        },
     },
 };
 
@@ -42,6 +45,7 @@ pub struct LicenseView {
     wv_device_input: Entity<InputState>,
     pr_url_input: Entity<InputState>,
     pr_device_input: Entity<InputState>,
+    options_open: bool,
     headers_input: Entity<TextareaState>,
 
     enable_widevine: bool,
@@ -123,6 +127,7 @@ impl LicenseView {
             wv_device_input,
             pr_url_input,
             pr_device_input,
+            options_open: false,
             headers_input,
             enable_widevine: true,
             enable_playready: false,
@@ -234,7 +239,9 @@ impl LicenseView {
         }
 
         let Ok(headers) = parse_headers_lines(&self.headers_input.read(cx).value()) else {
+            self.options_open = true;
             self.headers_input.focus_handle(cx).focus(window, cx);
+            cx.notify();
             return;
         };
 
@@ -455,6 +462,31 @@ impl LicenseView {
         let wv_card = self.render_drm_provider_card(DrmSystem::Widevine, cx);
         let pr_card = self.render_drm_provider_card(DrmSystem::PlayReady, cx);
 
+        let options_content = v_flex()
+            .w_full()
+            .min_w_0()
+            .pt_3()
+            .child(headers_field(
+                &self.headers_input,
+                "lic-headers-error",
+                headers_error.clone(),
+                window,
+                cx,
+            ))
+            .into_any_element();
+
+        let options_section = extra_options_collapsible(
+            "lic-options-toggle",
+            "lic-options-collapsible",
+            self.options_open,
+            cx.listener(|this, _, _, cx| {
+                this.options_open = !this.options_open;
+                cx.notify();
+            }),
+            options_content,
+            cx,
+        );
+
         let source_card = GroupBox::new()
             .id("lic-source-card")
             .fill()
@@ -508,7 +540,8 @@ impl LicenseView {
                             Alert::error("lic-error-alert", err.clone())
                                 .with_size(gpui_kit::component::Size::Small),
                         )
-                    }),
+                    })
+                    .child(options_section),
             );
 
         let drm_cards_row = h_flex()
@@ -519,42 +552,12 @@ impl LicenseView {
             .child(div().flex_1().min_w_0().child(wv_card))
             .child(div().flex_1().min_w_0().child(pr_card));
 
-        let headers_card = GroupBox::new()
-            .id("lic-headers-card")
-            .fill()
-            .child(
-                v_flex()
-                    .w_full()
-                    .min_w_0()
-                    .gap_3()
-                    .child(
-                        div()
-                            .text_sm()
-                            .font_semibold()
-                            .text_color(cx.theme().foreground)
-                            .child("HTTP Headers"),
-                    )
-                    .child(super::headers_textarea(
-                        &self.headers_input,
-                        false,
-                        window,
-                        cx,
-                    ))
-                    .when_some(headers_error, |el, err| {
-                        el.child(
-                            Alert::error("lic-headers-error", err)
-                                .with_size(gpui_kit::component::Size::Small),
-                        )
-                    }),
-            );
-
         v_flex()
             .w_full()
             .min_w_0()
             .gap_5()
             .child(source_card)
             .child(drm_cards_row)
-            .child(headers_card)
             .into_any_element()
     }
 
