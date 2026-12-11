@@ -8,6 +8,7 @@ use crate::{
     error::{Error, Result},
     playlist::{KeyMethod, MediaPlaylist, Range, Segment},
     progress::Progress,
+    utils,
 };
 use colored::Colorize;
 use log::{debug, info, trace, warn};
@@ -42,6 +43,10 @@ pub async fn download(
     token: &CancellationToken,
     stream: &MediaPlaylist,
 ) -> Result<Stream> {
+    if token.is_cancelled() {
+        return Err(Error::DownloadInterrupted);
+    }
+
     if config.decrypt {
         enc::check_unsupported(stream)?;
     }
@@ -87,7 +92,7 @@ pub async fn download(
     let mut decrypter = Decrypter::None;
     let mut set = JoinSet::new();
 
-    let init = stream.fetch_init(config).await?;
+    let init = utils::cancellable(token, stream.fetch_init(config)).await?;
 
     let default_kid = if let Some(init) = &init {
         TencBox::from_init(init)?
@@ -104,6 +109,10 @@ pub async fn download(
         stream.default_kid()
     };
 
+    if token.is_cancelled() {
+        return Err(Error::DownloadInterrupted);
+    }
+
     if !config.resume && temp_dir.exists() {
         fs::remove_dir_all(&temp_dir).await?;
     }
@@ -116,7 +125,11 @@ pub async fn download(
     }
 
     let segments = if stream.segments.len() == 1 {
-        &split_single_seg(config, &base_url, &stream.segments[0]).await?
+        &utils::cancellable(
+            token,
+            split_single_seg(config, &base_url, &stream.segments[0]),
+        )
+        .await?
     } else {
         &stream.segments
     };
@@ -124,18 +137,13 @@ pub async fn download(
 
     for (i, segment) in segments.iter().enumerate() {
         if token.is_cancelled() {
-            break;
+            set.abort_all();
+            return Err(Error::DownloadInterrupted);
         }
 
         while set.len() >= max_threads {
-            if let Some(Ok(result)) = set.join_next().await {
-                match result {
-                    Ok(bytes) => progress.update(bytes),
-                    Err(e) => {
-                        set.abort_all();
-                        return Err(e);
-                    }
-                }
+            if let Some(bytes) = utils::join_next_cancellable(token, &mut set).await? {
+                progress.update(bytes);
             }
         }
 
@@ -153,15 +161,19 @@ pub async fn download(
 
                 match key.method {
                     KeyMethod::Aes128 => {
+                        let key_bytes =
+                            utils::cancellable(token, key.key(config, &base_url)).await?;
                         decrypter = Decrypter::Aes128(HlsAes128Decrypter::new(
-                            &key.key(config, &base_url).await?,
+                            &key_bytes,
                             &key.iv(media_sequence)?,
                         ));
                         auto_increment_iv = key.iv.is_none();
                     }
                     KeyMethod::SampleAes => {
+                        let key_bytes =
+                            utils::cancellable(token, key.key(config, &base_url)).await?;
                         decrypter = Decrypter::SampleAes(HlsSampleAesDecrypter::new(
-                            &key.key(config, &base_url).await?,
+                            &key_bytes,
                             &key.iv(media_sequence)?,
                         ));
                         auto_increment_iv = key.iv.is_none();
@@ -247,10 +259,11 @@ pub async fn download(
                 }
                 if attempt > 0 {
                     trace!("ReFetching {} (segment@{})", url, range_label);
-                    select! {
-                        _ = seg_token.cancelled() => return Err(Error::DownloadInterrupted),
-                        _ = tokio::time::sleep(std::time::Duration::from_millis(500)) => {}
-                    }
+                    utils::cancellable(&seg_token, async {
+                        tokio::time::sleep(std::time::Duration::from_millis(500)).await;
+                        Ok(())
+                    })
+                    .await?;
                 }
 
                 let mut request = client.get(url.clone()).query(&*query);
@@ -259,6 +272,7 @@ pub async fn download(
                 }
 
                 let send_result = select! {
+                    biased;
                     _ = seg_token.cancelled() => return Err(Error::DownloadInterrupted),
                     res = request.send() => res,
                 };
@@ -268,21 +282,27 @@ pub async fn download(
                         let status = response.status();
 
                         if status.is_success() {
-                            let body_bytes = select! {
-                                _ = seg_token.cancelled() => return Err(Error::DownloadInterrupted),
-                                res = response.bytes() => res?,
-                            };
+                            let body_bytes = utils::cancellable(&seg_token, async {
+                                Ok(response.bytes().await?)
+                            })
+                            .await?;
                             bytes = Some(body_bytes.to_vec());
                             break;
                         }
 
+                        let body =
+                            utils::cancellable(&seg_token, async { Ok(response.text().await?) })
+                                .await?;
                         last_err = Some(Error::RequestFailed {
                             url: url.to_string(),
                             status,
-                            body: response.text().await?,
+                            body,
                         });
                     }
                     Err(e) => {
+                        if seg_token.is_cancelled() {
+                            return Err(Error::DownloadInterrupted);
+                        }
                         last_err = Some(Error::RequestFailed {
                             url: url.to_string(),
                             status: e.status().unwrap_or(StatusCode::default()),
@@ -290,6 +310,10 @@ pub async fn download(
                         });
                     }
                 }
+            }
+
+            if seg_token.is_cancelled() {
+                return Err(Error::DownloadInterrupted);
             }
 
             let mut bytes = bytes.ok_or_else(|| {
@@ -307,6 +331,10 @@ pub async fn download(
 
             let bytes = decrypter.decrypt(bytes)?;
 
+            if seg_token.is_cancelled() {
+                return Err(Error::DownloadInterrupted);
+            }
+
             let mut f = File::create(&temp_file).await?;
             f.write_all(&bytes).await?;
             f.flush().await?;
@@ -316,22 +344,17 @@ pub async fn download(
         });
     }
 
-    while let Some(Ok(result)) = set.join_next().await {
-        match result {
-            Ok(bytes) => progress.update(bytes),
-            Err(e) => {
-                set.abort_all();
-                return Err(e);
-            }
-        }
+    while let Some(bytes) = utils::join_next_cancellable(token, &mut set).await? {
+        progress.update(bytes);
     }
 
     drop(progress_handle);
-    progress.finish();
 
     if token.is_cancelled() {
         return Err(Error::DownloadInterrupted);
     }
+
+    progress.finish();
 
     if config.merge {
         info!(
@@ -340,21 +363,37 @@ pub async fn download(
             temp_file.to_string_lossy()
         );
 
-        let mut output = File::create(temp_file).await?;
-        let init_path = temp_dir.join("init.mp4");
+        let concat_part = temp_dir.join("concat.part");
+        {
+            let mut output = File::create(&concat_part).await?;
+            let init_path = temp_dir.join("init.mp4");
 
-        if init_path.exists() {
-            io::copy(&mut File::open(&init_path).await?, &mut output).await?;
-        }
-
-        for i in 0..segments.len() {
-            let path = temp_dir.join(format!("{}.{}", i, ext));
-
-            if path.exists() {
-                io::copy(&mut File::open(&path).await?, &mut output).await?;
+            if init_path.exists() {
+                io::copy(&mut File::open(&init_path).await?, &mut output).await?;
             }
+
+            for i in 0..segments.len() {
+                if token.is_cancelled() {
+                    drop(output);
+                    let _ = fs::remove_file(&concat_part).await;
+                    return Err(Error::DownloadInterrupted);
+                }
+
+                let path = temp_dir.join(format!("{}.{}", i, ext));
+
+                if path.exists() {
+                    io::copy(&mut File::open(&path).await?, &mut output).await?;
+                }
+            }
+            output.flush().await?;
         }
 
+        if token.is_cancelled() {
+            let _ = fs::remove_file(&concat_part).await;
+            return Err(Error::DownloadInterrupted);
+        }
+
+        fs::rename(&concat_part, &temp_file).await?;
         debug!("Deleting {} directory.", temp_dir.to_string_lossy());
         fs::remove_dir_all(&temp_dir).await?;
     } else {

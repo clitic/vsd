@@ -11,7 +11,6 @@ use reqwest::{Url, header};
 use tokio::{
     fs::{self, File},
     io::AsyncWriteExt,
-    select,
     task::JoinSet,
 };
 use tokio_util::sync::CancellationToken;
@@ -66,6 +65,10 @@ pub async fn download(
     token: &CancellationToken,
     stream: &MediaPlaylist,
 ) -> Result<Stream> {
+    if token.is_cancelled() {
+        return Err(Error::DownloadInterrupted);
+    }
+
     if let Some(dir) = &config.directory
         && !dir.exists()
     {
@@ -77,7 +80,7 @@ pub async fn download(
     let mut data = Vec::new();
     let mut temp_file = stream.path(config.directory.as_ref());
 
-    if let Some(mut bytes) = stream.fetch_init(config).await? {
+    if let Some(mut bytes) = utils::cancellable(token, stream.fetch_init(config)).await? {
         data.append(&mut bytes);
     }
 
@@ -100,8 +103,8 @@ pub async fn download(
             .unwrap_or("full-range")
     );
 
-    let response = request.send().await?;
-    let mut bytes = utils::fetch_bytes(response).await?;
+    let response = utils::cancellable(token, async { Ok(request.send().await?) }).await?;
+    let mut bytes = utils::cancellable(token, utils::fetch_bytes(response)).await?;
     let size = bytes.len();
     data.append(&mut bytes);
 
@@ -145,18 +148,12 @@ pub async fn download(
 
         for (i, segment) in remaining.iter().enumerate() {
             if token.is_cancelled() {
-                break;
+                set.abort_all();
+                return Err(Error::DownloadInterrupted);
             }
 
             while set.len() >= max_threads {
-                if let Some(Ok(result)) = set.join_next().await {
-                    let (i, bytes) = match result {
-                        Ok(v) => v,
-                        Err(e) => {
-                            set.abort_all();
-                            return Err(e);
-                        }
-                    };
+                if let Some((i, bytes)) = utils::join_next_cancellable(token, &mut set).await? {
                     progress.update(bytes.len());
                     results[i] = Some(bytes);
                 }
@@ -188,26 +185,14 @@ pub async fn download(
                     request = request.header(header::RANGE, range);
                 }
 
-                let response = select! {
-                    _ = seg_token.cancelled() => return Err(Error::DownloadInterrupted),
-                    res = request.send() => res?,
-                };
-                let bytes = select! {
-                    _ = seg_token.cancelled() => return Err(Error::DownloadInterrupted),
-                    res = utils::fetch_bytes(response) => res?,
-                };
+                let response =
+                    utils::cancellable(&seg_token, async { Ok(request.send().await?) }).await?;
+                let bytes = utils::cancellable(&seg_token, utils::fetch_bytes(response)).await?;
                 Ok((i, bytes))
             });
         }
 
-        while let Some(Ok(result)) = set.join_next().await {
-            let (i, bytes) = match result {
-                Ok(v) => v,
-                Err(e) => {
-                    set.abort_all();
-                    return Err(e);
-                }
-            };
+        while let Some((i, bytes)) = utils::join_next_cancellable(token, &mut set).await? {
             progress.update(bytes.len());
             results[i] = Some(bytes);
         }
@@ -219,11 +204,11 @@ pub async fn download(
         drop(progress_handle);
     }
 
-    progress.finish();
-
     if token.is_cancelled() {
         return Err(Error::DownloadInterrupted);
     }
+
+    progress.finish();
 
     let output = match codec {
         SubtitleType::Mp4Vtt => {
@@ -247,7 +232,15 @@ pub async fn download(
         _ => data,
     };
 
-    File::create(&temp_file).await?.write_all(&output).await?;
+    let mut partial_os = temp_file.as_os_str().to_os_string();
+    partial_os.push(".part");
+    let partial_file = std::path::PathBuf::from(partial_os);
+    {
+        let mut f = File::create(&partial_file).await?;
+        f.write_all(&output).await?;
+        f.flush().await?;
+    }
+    fs::rename(&partial_file, &temp_file).await?;
 
     Ok(temp_stream)
 }

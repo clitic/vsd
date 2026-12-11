@@ -1,6 +1,62 @@
 use crate::error::{Error, Result};
 use reqwest::Response;
-use std::{env, path::PathBuf};
+use std::{env, future::Future, path::PathBuf};
+use tokio::task::JoinSet;
+use tokio_util::sync::CancellationToken;
+
+pub(crate) async fn cancellable<T>(
+    token: &CancellationToken,
+    fut: impl Future<Output = Result<T>>,
+) -> Result<T> {
+    if token.is_cancelled() {
+        return Err(Error::DownloadInterrupted);
+    }
+    tokio::select! {
+        biased;
+        _ = token.cancelled() => Err(Error::DownloadInterrupted),
+        res = fut => res,
+    }
+}
+
+pub(crate) async fn join_next_cancellable<T: 'static>(
+    token: &CancellationToken,
+    set: &mut JoinSet<Result<T>>,
+) -> Result<Option<T>> {
+    if token.is_cancelled() {
+        set.abort_all();
+        return Err(Error::DownloadInterrupted);
+    }
+    let joined = tokio::select! {
+        biased;
+        _ = token.cancelled() => {
+            set.abort_all();
+            return Err(Error::DownloadInterrupted);
+        }
+        res = set.join_next() => res,
+    };
+    match joined {
+        Some(Ok(Ok(val))) => Ok(Some(val)),
+        Some(Ok(Err(err))) => {
+            set.abort_all();
+            if token.is_cancelled() {
+                Err(Error::DownloadInterrupted)
+            } else {
+                Err(err)
+            }
+        }
+        Some(Err(join_err)) => {
+            set.abort_all();
+            if token.is_cancelled() || join_err.is_cancelled() {
+                Err(Error::DownloadInterrupted)
+            } else {
+                Err(Error::Other(format!(
+                    "Segment download task panicked: {join_err}"
+                )))
+            }
+        }
+        None => Ok(None),
+    }
+}
 
 pub async fn fetch_bytes(response: Response) -> Result<Vec<u8>> {
     let status = response.status();

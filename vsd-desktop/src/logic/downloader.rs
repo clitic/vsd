@@ -229,13 +229,26 @@ struct StoreInner {
     jobs: Vec<DownloadJobSnapshot>,
     active_tokens: HashMap<u64, JobControl>,
     max_concurrent: usize,
+    events_tx: async_channel::Sender<DownloadManagerEvent>,
+    persist_tx: async_channel::Sender<()>,
+}
+
+impl StoreInner {
+    fn emit(&self, persist: bool) {
+        let snapshots = self.jobs.clone();
+        let _ = self
+            .events_tx
+            .try_send(DownloadManagerEvent::JobsChanged(snapshots));
+        if persist {
+            let _ = self.persist_tx.try_send(());
+        }
+    }
 }
 
 #[derive(Clone)]
 pub struct DownloadManager {
     runtime: Arc<Runtime>,
     store: Arc<Mutex<StoreInner>>,
-    events_tx: async_channel::Sender<DownloadManagerEvent>,
 }
 
 impl DownloadManager {
@@ -269,29 +282,42 @@ impl DownloadManager {
             }
         }
         let next_id = persisted.iter().map(|j| j.id).max().unwrap_or(0) + 1;
+        let (persist_tx, persist_rx) = async_channel::bounded::<()>(1);
+
+        let store = Arc::new(Mutex::new(StoreInner {
+            next_id,
+            jobs: persisted,
+            active_tokens: HashMap::new(),
+            max_concurrent: max_concurrent.clamp(1, 5),
+            events_tx,
+            persist_tx,
+        }));
+
+        let persist_store = store.clone();
+        runtime.spawn(async move {
+            while persist_rx.recv().await.is_ok() {
+                let snapshots = persist_store.lock().unwrap().jobs.clone();
+                let _ = tokio::task::spawn_blocking(move || persist_jobs(&snapshots)).await;
+            }
+        });
 
         Ok(Self {
             runtime: Arc::new(runtime),
-            store: Arc::new(Mutex::new(StoreInner {
-                next_id,
-                jobs: persisted,
-                active_tokens: HashMap::new(),
-                max_concurrent: max_concurrent.clamp(1, 5),
-            })),
-            events_tx,
+            store,
         })
     }
 
     pub fn set_max_concurrent(&self, limit: usize) {
         let clamped = limit.clamp(1, 5);
-        {
+        let batch = {
             let mut guard = self.store.lock().unwrap();
             if guard.max_concurrent == clamped {
                 return;
             }
             guard.max_concurrent = clamped;
-        }
-        schedule_queued_jobs(self.runtime.handle(), &self.store, &self.events_tx);
+            take_next_schedulable_jobs(&mut guard)
+        };
+        spawn_scheduled_jobs(self.runtime.handle(), &self.store, batch);
     }
 
     pub fn runtime(&self) -> &Arc<Runtime> {
@@ -423,7 +449,7 @@ impl DownloadManager {
         let parts_total = streams.iter().map(|s| s.total_parts).sum();
         let output_path = mux_plan.output_path().cloned();
 
-        let id = {
+        let (id, batch) = {
             let mut guard = self.store.lock().unwrap();
             let id = guard.next_id;
             guard.next_id += 1;
@@ -450,48 +476,55 @@ impl DownloadManager {
                 request: req,
             };
             guard.jobs.insert(0, snapshot);
-            id
+            let batch = take_next_schedulable_jobs(&mut guard);
+            guard.emit(true);
+            (id, batch)
         };
 
-        self.emit_and_persist();
-        schedule_queued_jobs(self.runtime.handle(), &self.store, &self.events_tx);
+        spawn_scheduled_jobs(self.runtime.handle(), &self.store, batch);
         Ok(id)
     }
 
     pub fn pause_job(&self, id: u64) {
-        let mut changed = false;
-        {
-            let mut guard = self.store.lock().unwrap();
-            let running = guard.active_tokens.get(&id).map(|ctrl| ctrl.token.clone());
-            if let Some(token) = running {
-                token.cancel();
-                if let Some(job) = guard.jobs.iter_mut().find(|j| j.id == id)
-                    && matches!(
-                        job.status,
-                        DownloadStatus::Queued | DownloadStatus::Downloading
-                    )
-                {
-                    job.status = DownloadStatus::Pausing;
-                    changed = true;
-                }
-            } else {
-                if let Some(job) = guard.jobs.iter_mut().find(|j| j.id == id)
-                    && job.status == DownloadStatus::Queued
-                {
-                    job.status = DownloadStatus::Paused;
-                    job.speed_bps = 0.0;
-                    job.eta_seconds = 0;
-                    changed = true;
+        let mut guard = self.store.lock().unwrap();
+        let Some(job_ix) = guard.jobs.iter().position(|j| j.id == id) else {
+            return;
+        };
+        let status = guard.jobs[job_ix].status;
+        if !matches!(
+            status,
+            DownloadStatus::Queued | DownloadStatus::Downloading | DownloadStatus::Pausing
+        ) {
+            return;
+        }
+
+        if let Some(ctrl) = guard.active_tokens.get(&id) {
+            ctrl.token.cancel();
+            if status != DownloadStatus::Pausing {
+                let job = &mut guard.jobs[job_ix];
+                job.status = DownloadStatus::Pausing;
+                job.speed_bps = 0.0;
+                job.eta_seconds = 0;
+                guard.emit(true);
+            }
+        } else {
+            let job = &mut guard.jobs[job_ix];
+            job.status = DownloadStatus::Paused;
+            job.speed_bps = 0.0;
+            job.eta_seconds = 0;
+            for s in &mut job.streams {
+                if s.status == StreamDownloadStatus::Downloading {
+                    s.status = StreamDownloadStatus::Paused;
+                    s.speed_bps = 0.0;
+                    s.eta_seconds = 0;
                 }
             }
-        }
-        if changed {
-            self.emit_and_persist();
+            guard.emit(true);
         }
     }
 
     pub fn resume_job(&self, id: u64) -> Result<(), String> {
-        {
+        let batch = {
             let mut guard = self.store.lock().unwrap();
             let Some(job) = guard.jobs.iter().find(|j| j.id == id) else {
                 return Err("Download job not found.".to_owned());
@@ -531,10 +564,12 @@ impl DownloadManager {
                     }
                 }
             }
-        }
+            let batch = take_next_schedulable_jobs(&mut guard);
+            guard.emit(true);
+            batch
+        };
 
-        self.emit_and_persist();
-        schedule_queued_jobs(self.runtime.handle(), &self.store, &self.events_tx);
+        spawn_scheduled_jobs(self.runtime.handle(), &self.store, batch);
         Ok(())
     }
 
@@ -574,7 +609,7 @@ impl DownloadManager {
     }
 
     pub fn remove_job(&self, id: u64, delete_files: bool) {
-        let (ctrl, removal) = {
+        let (ctrl, removal, batch) = {
             let mut guard = self.store.lock().unwrap();
             let ctrl = guard.active_tokens.remove(&id);
             if let Some(ctrl) = &ctrl {
@@ -605,47 +640,40 @@ impl DownloadManager {
                 });
                 (temp_dir, mux_output, final_output)
             });
-            (ctrl, removal)
+            let batch = if delete_files && ctrl.is_some() {
+                Vec::new()
+            } else {
+                take_next_schedulable_jobs(&mut guard)
+            };
+            guard.emit(true);
+            (ctrl, removal, batch)
         };
-
-        self.emit_and_persist();
 
         if delete_files && let Some((temp_dir, mux_output, final_output)) = removal {
             if let Some(ctrl) = ctrl {
                 let store = self.store.clone();
-                let events_tx = self.events_tx.clone();
                 self.runtime.spawn(async move {
                     let _ = ctrl.done_rx.recv().await;
                     delete_job_disk_artifacts(temp_dir, mux_output, final_output);
-                    schedule_queued_jobs(&tokio::runtime::Handle::current(), &store, &events_tx);
+                    schedule_queued_jobs(&tokio::runtime::Handle::current(), &store);
                 });
                 return;
             }
             delete_job_disk_artifacts(temp_dir, mux_output, final_output);
         }
 
-        schedule_queued_jobs(self.runtime.handle(), &self.store, &self.events_tx);
+        spawn_scheduled_jobs(self.runtime.handle(), &self.store, batch);
     }
 
     pub fn clear_finished(&self) {
-        {
-            let mut guard = self.store.lock().unwrap();
-            guard.jobs.retain(|j| {
-                !matches!(
-                    j.status,
-                    DownloadStatus::Completed | DownloadStatus::Cancelled
-                )
-            });
-        }
-        self.emit_and_persist();
-    }
-
-    fn emit_and_persist(&self) {
-        let snapshots = self.store.lock().unwrap().jobs.clone();
-        persist_jobs(&snapshots);
-        let _ = self
-            .events_tx
-            .try_send(DownloadManagerEvent::JobsChanged(snapshots));
+        let mut guard = self.store.lock().unwrap();
+        guard.jobs.retain(|j| {
+            !matches!(
+                j.status,
+                DownloadStatus::Completed | DownloadStatus::Cancelled
+            )
+        });
+        guard.emit(true);
     }
 }
 
@@ -707,60 +735,61 @@ fn take_next_schedulable_jobs(guard: &mut StoreInner) -> Vec<SchedulableJob> {
     to_spawn
 }
 
-fn schedule_queued_jobs(
+fn spawn_scheduled_jobs(
     handle: &tokio::runtime::Handle,
     store: &Arc<Mutex<StoreInner>>,
-    events_tx: &async_channel::Sender<DownloadManagerEvent>,
+    batch: Vec<SchedulableJob>,
 ) {
+    for (id, snapshot, token, done_tx) in batch {
+        let store = store.clone();
+        handle.spawn(async move {
+            run_download_job(id, snapshot, token, done_tx, store).await;
+        });
+    }
+}
+
+fn schedule_queued_jobs(handle: &tokio::runtime::Handle, store: &Arc<Mutex<StoreInner>>) {
     let batch = {
         let mut guard = store.lock().unwrap();
         take_next_schedulable_jobs(&mut guard)
     };
-    for (id, snapshot, token, done_tx) in batch {
-        let store = store.clone();
-        let events_tx = events_tx.clone();
-        handle.spawn(async move {
-            run_download_job(id, snapshot, token, done_tx, store, events_tx).await;
-        });
-    }
+    spawn_scheduled_jobs(handle, store, batch);
 }
 
 struct GuardedProgress {
     job_id: u64,
     stream_ix: usize,
     active: Arc<AtomicBool>,
+    token: CancellationToken,
     store: Arc<Mutex<StoreInner>>,
-    events_tx: async_channel::Sender<DownloadManagerEvent>,
     started_at: Instant,
     base_elapsed: u64,
 }
 
 impl ProgressCallback for GuardedProgress {
     fn on_progress(&self, state: &ProgressState) {
-        if !self.active.load(Ordering::Acquire) {
+        if !self.active.load(Ordering::Acquire) || self.token.is_cancelled() {
             return;
         }
-        let snapshots = {
-            let mut guard = self.store.lock().unwrap();
-            let Some(job) = guard.jobs.iter_mut().find(|j| j.id == self.job_id) else {
-                return;
-            };
-            if let Some(stream) = job.streams.get_mut(self.stream_ix) {
-                stream.downloaded_parts = state.downloaded_parts;
-                stream.total_parts = state.total_parts.max(state.downloaded_parts);
-                stream.downloaded_bytes = state.downloaded_bytes;
-                stream.estimated_bytes = state.estimated_bytes.max(state.downloaded_bytes);
-                stream.speed_bps = state.speed_bps;
-                stream.eta_seconds = state.eta_seconds;
-                stream.percent = state.percent.clamp(0.0, 100.0);
-                stream.status = StreamDownloadStatus::Downloading;
-            }
-            recompute_job_totals(job, self.base_elapsed + self.started_at.elapsed().as_secs());
-            guard.jobs.clone()
+        let mut guard = self.store.lock().unwrap();
+        let Some(job) = guard.jobs.iter_mut().find(|j| j.id == self.job_id) else {
+            return;
         };
-        let _ = self
-            .events_tx
-            .try_send(DownloadManagerEvent::JobsChanged(snapshots));
+        if matches!(job.status, DownloadStatus::Pausing | DownloadStatus::Paused) {
+            return;
+        }
+        if let Some(stream) = job.streams.get_mut(self.stream_ix) {
+            stream.downloaded_parts = state.downloaded_parts;
+            stream.total_parts = state.total_parts.max(state.downloaded_parts);
+            stream.downloaded_bytes = state.downloaded_bytes;
+            stream.estimated_bytes = state.estimated_bytes.max(state.downloaded_bytes);
+            stream.speed_bps = state.speed_bps;
+            stream.eta_seconds = state.eta_seconds;
+            stream.percent = state.percent.clamp(0.0, 100.0);
+            stream.status = StreamDownloadStatus::Downloading;
+        }
+        recompute_job_totals(job, self.base_elapsed + self.started_at.elapsed().as_secs());
+        guard.emit(false);
     }
 
     fn on_finish(&self, state: &ProgressState) {
@@ -773,6 +802,53 @@ struct ActiveFlagGuard(Arc<AtomicBool>);
 impl Drop for ActiveFlagGuard {
     fn drop(&mut self) {
         self.0.store(false, Ordering::Release);
+    }
+}
+
+struct ActiveJobGuard {
+    id: u64,
+    fallback_title: String,
+    token: CancellationToken,
+    store: Arc<Mutex<StoreInner>>,
+    _done_tx: async_channel::Sender<()>,
+    completed: bool,
+}
+
+impl Drop for ActiveJobGuard {
+    fn drop(&mut self) {
+        if self.completed {
+            return;
+        }
+        let Ok(mut guard) = self.store.lock() else {
+            return;
+        };
+        guard.active_tokens.remove(&self.id);
+        let cancelled = self.token.is_cancelled();
+        if let Some(job) = guard.jobs.iter_mut().find(|j| j.id == self.id)
+            && job.status.is_active()
+        {
+            job.status = if cancelled {
+                DownloadStatus::Paused
+            } else {
+                DownloadStatus::Failed
+            };
+            job.speed_bps = 0.0;
+            job.eta_seconds = 0;
+            job.error =
+                (!cancelled).then(|| format!("Download aborted for '{}'.", self.fallback_title));
+            for s in &mut job.streams {
+                if s.status == StreamDownloadStatus::Downloading {
+                    s.status = if cancelled {
+                        StreamDownloadStatus::Paused
+                    } else {
+                        StreamDownloadStatus::Failed
+                    };
+                    s.speed_bps = 0.0;
+                    s.eta_seconds = 0;
+                }
+            }
+        }
+        guard.emit(true);
     }
 }
 
@@ -809,55 +885,29 @@ fn recompute_job_totals(job: &mut DownloadJobSnapshot, elapsed_secs: u64) {
     };
 }
 
-fn mutate_store_and_emit<F>(
-    store: &Arc<Mutex<StoreInner>>,
-    events_tx: &async_channel::Sender<DownloadManagerEvent>,
-    mutate: F,
-) where
-    F: FnOnce(&mut StoreInner),
-{
-    let snapshots = {
-        let mut guard = store.lock().unwrap();
-        mutate(&mut guard);
-        guard.jobs.clone()
-    };
-    persist_jobs(&snapshots);
-    let _ = events_tx.try_send(DownloadManagerEvent::JobsChanged(snapshots));
-}
-
 fn mark_stream_completed(
     store: &Arc<Mutex<StoreInner>>,
-    events_tx: &async_channel::Sender<DownloadManagerEvent>,
     job_id: u64,
     stream_ix: usize,
     elapsed_secs: u64,
     recompute: bool,
 ) {
-    mutate_store_and_emit(store, events_tx, |guard| {
-        if let Some(job) = guard.jobs.iter_mut().find(|j| j.id == job_id) {
-            if let Some(s) = job.streams.get_mut(stream_ix) {
-                s.status = StreamDownloadStatus::Completed;
-                s.percent = 100.0;
-                if recompute {
-                    s.downloaded_parts = s.total_parts.max(s.downloaded_parts);
-                }
-                s.speed_bps = 0.0;
-                s.eta_seconds = 0;
-            }
+    let mut guard = store.lock().unwrap();
+    if let Some(job) = guard.jobs.iter_mut().find(|j| j.id == job_id) {
+        if let Some(s) = job.streams.get_mut(stream_ix) {
+            s.status = StreamDownloadStatus::Completed;
+            s.percent = 100.0;
             if recompute {
-                recompute_job_totals(job, elapsed_secs);
+                s.downloaded_parts = s.total_parts.max(s.downloaded_parts);
             }
+            s.speed_bps = 0.0;
+            s.eta_seconds = 0;
         }
-    });
-}
-
-fn emit_and_persist_store(
-    store: &Arc<Mutex<StoreInner>>,
-    events_tx: &async_channel::Sender<DownloadManagerEvent>,
-) {
-    let snapshots = store.lock().unwrap().jobs.clone();
-    persist_jobs(&snapshots);
-    let _ = events_tx.try_send(DownloadManagerEvent::JobsChanged(snapshots));
+        if recompute {
+            recompute_job_totals(job, elapsed_secs);
+        }
+    }
+    guard.emit(true);
 }
 
 async fn run_download_job(
@@ -866,22 +916,27 @@ async fn run_download_job(
     token: CancellationToken,
     done_tx: async_channel::Sender<()>,
     store: Arc<Mutex<StoreInner>>,
-    events_tx: async_channel::Sender<DownloadManagerEvent>,
 ) {
-    // Kept alive for the full future body so deletion waits until file handles drop.
-    let _done_guard = done_tx;
+    let mut job_guard = ActiveJobGuard {
+        id,
+        fallback_title: initial.title.clone(),
+        token: token.clone(),
+        store: store.clone(),
+        _done_tx: done_tx,
+        completed: false,
+    };
     let req = initial.request.clone();
     let temp_dir = initial.temp_dir.clone();
     let mux_plan = initial.mux_plan.clone();
     let base_elapsed = initial.elapsed_secs;
     let job_started = Instant::now();
 
-    let finish_with_error = |err_msg: String, cancelled: bool| {
-        let title;
-        {
+    let mut finish_with_error = |err_msg: String, cancelled: bool| {
+        job_guard.completed = true;
+        let (title, batch, events_tx) = {
             let mut guard = store.lock().unwrap();
             guard.active_tokens.remove(&id);
-            if let Some(job) = guard.jobs.iter_mut().find(|j| j.id == id) {
+            let title = if let Some(job) = guard.jobs.iter_mut().find(|j| j.id == id) {
                 job.status = if cancelled {
                     DownloadStatus::Paused
                 } else {
@@ -906,13 +961,15 @@ async fn run_download_job(
                         s.eta_seconds = 0;
                     }
                 }
-                title = job.title.clone();
+                job.title.clone()
             } else {
-                title = initial.title.clone();
-            }
-        }
-        emit_and_persist_store(&store, &events_tx);
-        schedule_queued_jobs(&tokio::runtime::Handle::current(), &store, &events_tx);
+                initial.title.clone()
+            };
+            let batch = take_next_schedulable_jobs(&mut guard);
+            guard.emit(true);
+            (title, batch, guard.events_tx.clone())
+        };
+        spawn_scheduled_jobs(&tokio::runtime::Handle::current(), &store, batch);
         if !cancelled {
             let _ = events_tx.try_send(DownloadManagerEvent::JobFailed {
                 id,
@@ -922,6 +979,11 @@ async fn run_download_job(
         }
     };
 
+    if token.is_cancelled() {
+        finish_with_error("Download paused.".to_owned(), true);
+        return;
+    }
+
     let client = match build_http_client(
         &req.headers,
         req.cookies_netscape.as_deref(),
@@ -930,7 +992,7 @@ async fn run_download_job(
     ) {
         Ok(c) => c,
         Err(e) => {
-            finish_with_error(e, false);
+            finish_with_error(e, token.is_cancelled());
             return;
         }
     };
@@ -954,29 +1016,34 @@ async fn run_download_job(
 
     {
         let mut guard = store.lock().unwrap();
+        if token.is_cancelled() {
+            drop(guard);
+            finish_with_error("Download paused.".to_owned(), true);
+            return;
+        }
         if let Some(job) = guard.jobs.iter_mut().find(|j| j.id == id) {
             job.status = DownloadStatus::Downloading;
         }
+        guard.emit(true);
     }
-    emit_and_persist_store(&store, &events_tx);
 
     let mut downloaded_streams: Vec<Stream> = Vec::with_capacity(req.selected_streams.len());
 
     for (ix, stream) in req.selected_streams.iter().enumerate() {
-        if token.is_cancelled() {
-            finish_with_error("Download paused.".to_owned(), true);
-            return;
-        }
-
         {
             let mut guard = store.lock().unwrap();
+            if token.is_cancelled() {
+                drop(guard);
+                finish_with_error("Download paused.".to_owned(), true);
+                return;
+            }
             if let Some(job) = guard.jobs.iter_mut().find(|j| j.id == id)
                 && let Some(s) = job.streams.get_mut(ix)
             {
                 s.status = StreamDownloadStatus::Downloading;
             }
+            guard.emit(true);
         }
-        emit_and_persist_store(&store, &events_tx);
 
         let active_flag = Arc::new(AtomicBool::new(true));
         let _active_guard = ActiveFlagGuard(active_flag.clone());
@@ -984,8 +1051,8 @@ async fn run_download_job(
             job_id: id,
             stream_ix: ix,
             active: active_flag,
+            token: token.clone(),
             store: store.clone(),
-            events_tx: events_tx.clone(),
             started_at: job_started,
             base_elapsed,
         });
@@ -995,7 +1062,6 @@ async fn run_download_job(
                 downloaded_streams.push(info);
                 mark_stream_completed(
                     &store,
-                    &events_tx,
                     id,
                     ix,
                     base_elapsed + job_started.elapsed().as_secs(),
@@ -1007,9 +1073,12 @@ async fn run_download_job(
                 return;
             }
             Err(VsdError::MissingSegments) => {
+                if token.is_cancelled() {
+                    finish_with_error("Download paused.".to_owned(), true);
+                    return;
+                }
                 mark_stream_completed(
                     &store,
-                    &events_tx,
                     id,
                     ix,
                     base_elapsed + job_started.elapsed().as_secs(),
@@ -1017,7 +1086,11 @@ async fn run_download_job(
                 );
             }
             Err(err) => {
-                finish_with_error(err.to_string(), false);
+                if token.is_cancelled() {
+                    finish_with_error("Download paused.".to_owned(), true);
+                } else {
+                    finish_with_error(err.to_string(), false);
+                }
                 return;
             }
         }
@@ -1041,13 +1114,18 @@ async fn run_download_job(
 
             {
                 let mut guard = store.lock().unwrap();
+                if token.is_cancelled() {
+                    drop(guard);
+                    finish_with_error("Download paused.".to_owned(), true);
+                    return;
+                }
                 if let Some(job) = guard.jobs.iter_mut().find(|j| j.id == id) {
                     job.status = DownloadStatus::Muxing;
                     job.speed_bps = 0.0;
                     job.eta_seconds = 0;
                 }
+                guard.emit(true);
             }
-            emit_and_persist_store(&store, &events_tx);
 
             if let Err(err) = run_ffmpeg_mux(
                 &ffmpeg_bin,
@@ -1071,11 +1149,11 @@ async fn run_download_job(
         MuxPlan::NoMux { .. } => temp_dir.clone(),
     };
 
-    let title;
-    {
+    job_guard.completed = true;
+    let (title, batch, events_tx) = {
         let mut guard = store.lock().unwrap();
         guard.active_tokens.remove(&id);
-        if let Some(job) = guard.jobs.iter_mut().find(|j| j.id == id) {
+        let title = if let Some(job) = guard.jobs.iter_mut().find(|j| j.id == id) {
             job.status = DownloadStatus::Completed;
             job.overall_percent = 100.0;
             job.speed_bps = 0.0;
@@ -1083,13 +1161,15 @@ async fn run_download_job(
             job.elapsed_secs = base_elapsed + job_started.elapsed().as_secs();
             job.output_path = Some(final_output.clone());
             job.error = None;
-            title = job.title.clone();
+            job.title.clone()
         } else {
-            title = initial.title.clone();
-        }
-    }
-    emit_and_persist_store(&store, &events_tx);
-    schedule_queued_jobs(&tokio::runtime::Handle::current(), &store, &events_tx);
+            initial.title.clone()
+        };
+        let batch = take_next_schedulable_jobs(&mut guard);
+        guard.emit(true);
+        (title, batch, guard.events_tx.clone())
+    };
+    spawn_scheduled_jobs(&tokio::runtime::Handle::current(), &store, batch);
     let _ = events_tx.try_send(DownloadManagerEvent::JobCompleted {
         id,
         title,
@@ -1115,6 +1195,14 @@ fn persist_jobs(jobs: &[DownloadJobSnapshot]) {
         let _ = fs::create_dir_all(parent);
     }
     if let Ok(json) = serde_json::to_string_pretty(jobs) {
-        let _ = fs::write(path, json);
+        let tmp_path = path.with_extension("json.tmp");
+        if fs::write(&tmp_path, &json).is_ok() {
+            if fs::rename(&tmp_path, &path).is_err() {
+                let _ = fs::remove_file(&tmp_path);
+                let _ = fs::write(path, json);
+            }
+        } else {
+            let _ = fs::write(path, json);
+        }
     }
 }
