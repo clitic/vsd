@@ -78,6 +78,8 @@ pub struct SaveView {
     cookies_file_input: Entity<InputState>,
     last_default_cookies: Option<PathBuf>,
     last_download_dir: PathBuf,
+    last_ffmpeg_path: Option<PathBuf>,
+    ffmpeg_available: bool,
     query_input: Entity<InputState>,
     clip_input: Entity<InputState>,
     merge: bool,
@@ -111,6 +113,8 @@ impl SaveView {
         cx: &mut Context<Self>,
     ) -> Self {
         let settings = cx.global::<SettingsGlobal>().0.clone();
+        let initial_ffmpeg_path = settings.ffmpeg_path.clone();
+        let initial_ffmpeg_available = settings.resolved_ffmpeg().is_some();
         let default_headers = format_headers_lines(&settings.defaults.headers);
 
         let url_input = cx.new(|cx| {
@@ -199,6 +203,8 @@ impl SaveView {
             cookies_file_input,
             last_default_cookies: settings.defaults.cookies_file.clone(),
             last_download_dir: settings.effective_download_dir(),
+            last_ffmpeg_path: initial_ffmpeg_path,
+            ffmpeg_available: initial_ffmpeg_available,
             query_input,
             clip_input,
             merge: settings.defaults.merge,
@@ -270,7 +276,7 @@ impl SaveView {
             Some(evaluate_mux_plan(
                 &selected,
                 true,
-                self.merge,
+                self.merge && self.ffmpeg_available,
                 &download_dir,
                 "",
             ))
@@ -347,11 +353,16 @@ impl SaveView {
         }
         let settings = &cx.global::<SettingsGlobal>().0;
         let download_dir = settings.effective_download_dir();
-        let user_out = self.output_input.read(cx).value().to_string();
+        let effective_merge = self.merge && self.ffmpeg_available;
+        let user_out = if effective_merge {
+            self.output_input.read(cx).value().to_string()
+        } else {
+            String::new()
+        };
         Some(evaluate_mux_plan(
             &selected,
             true,
-            self.merge,
+            effective_merge,
             &download_dir,
             &user_out,
         ))
@@ -539,7 +550,10 @@ impl SaveView {
                                 .collect();
                         this.default_selected_indices = picked.clone();
                         this.selected_indices = picked;
-                        this.merge = cx.global::<SettingsGlobal>().0.defaults.merge;
+                        let settings = &cx.global::<SettingsGlobal>().0;
+                        this.merge = settings.defaults.merge;
+                        this.last_ffmpeg_path = settings.ffmpeg_path.clone();
+                        this.ffmpeg_available = settings.resolved_ffmpeg().is_some();
                         this.output_user_edited = false;
                         this.stashed_output_name = None;
                         this.loaded = Some(loaded);
@@ -695,10 +709,24 @@ impl SaveView {
         };
 
         let settings = cx.global::<SettingsGlobal>().0.clone();
+        let ffmpeg_path = settings.resolved_ffmpeg();
+        let ffmpeg_available = ffmpeg_path.is_some();
+        self.last_ffmpeg_path = settings.ffmpeg_path.clone();
+        self.ffmpeg_available = ffmpeg_available;
+        let effective_merge = merge && ffmpeg_available;
         let download_dir = settings.effective_download_dir();
-        let user_out = self.output_input.read(cx).value().to_string();
-        let mux_plan =
-            evaluate_mux_plan(&selected_streams, decrypt, merge, &download_dir, &user_out);
+        let output_filename = if effective_merge {
+            self.output_input.read(cx).value().trim().to_string()
+        } else {
+            String::new()
+        };
+        let mux_plan = evaluate_mux_plan(
+            &selected_streams,
+            decrypt,
+            effective_merge,
+            &download_dir,
+            &output_filename,
+        );
 
         if let Some(conflict) = self.download_manager.check_download_conflict(
             &selected_streams,
@@ -733,13 +761,13 @@ impl SaveView {
             clip,
             keys,
             decrypt,
-            merge,
+            merge: effective_merge,
             retries,
             threads,
             subs_codec,
             download_dir,
-            output_filename: user_out.trim().to_string(),
-            ffmpeg_path: settings.resolved_ffmpeg(),
+            output_filename,
+            ffmpeg_path,
         };
 
         match self.download_manager.start_job(req) {
@@ -1586,6 +1614,15 @@ impl SaveView {
                         .with_size(gpui_kit::component::Size::Small),
                 )
             })
+            .when(!self.ffmpeg_available, |el| {
+                el.child(
+                    Alert::warning(
+                        "output-ffmpeg-warning",
+                        "ffmpeg is unavailable. Install ffmpeg or set its path in Settings to enable muxing.",
+                    )
+                    .with_size(gpui_kit::component::Size::Small),
+                )
+            })
             .when_some(conflict, |el, conflict| {
                 el.child(
                     Alert::warning("output-conflict-alert", conflict)
@@ -1864,7 +1901,7 @@ impl SaveView {
         self.loaded.as_ref()?;
 
         let selected = self.selected_streams();
-        let mux_possible = default_container_ext(&selected).is_ok();
+        let mux_possible = self.ffmpeg_available && default_container_ext(&selected).is_ok();
         let enc = self.encryption_summary();
         let show_dl_encrypted_btn = enc.any_encrypted && !selected.is_empty();
         let manual_status = self.manual_keys_status(cx);
@@ -1889,6 +1926,10 @@ impl Render for SaveView {
         let settings = &cx.global::<SettingsGlobal>().0;
         let current_default = settings.defaults.cookies_file.clone();
         let current_download_dir = settings.effective_download_dir();
+        let current_ffmpeg_path = settings.ffmpeg_path.clone();
+        let ffmpeg_path_changed = self.last_ffmpeg_path != current_ffmpeg_path;
+        let resolved_ffmpeg_available =
+            ffmpeg_path_changed.then(|| settings.resolved_ffmpeg().is_some());
         sync_default_cookies_input(
             &self.cookies_file_input,
             &mut self.last_default_cookies,
@@ -1896,7 +1937,12 @@ impl Render for SaveView {
             window,
             cx,
         );
-        if self.last_download_dir != current_download_dir {
+        let dir_changed = self.last_download_dir != current_download_dir;
+        if let Some(available) = resolved_ffmpeg_available {
+            self.last_ffmpeg_path = current_ffmpeg_path;
+            self.ffmpeg_available = available;
+        }
+        if dir_changed || ffmpeg_path_changed {
             self.last_download_dir = current_download_dir;
             self.sync_default_output_name(window, cx);
         }

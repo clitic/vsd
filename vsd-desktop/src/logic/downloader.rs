@@ -24,7 +24,7 @@ use crate::logic::{
         MuxPlan, check_output_conflict, clean_temp_dir, compute_selection_hash, evaluate_mux_plan,
         run_ffmpeg_mux, unmuxed_streams_downloaded, validate_custom_output_filename,
     },
-    settings::{build_http_client, data_dir_path},
+    settings::{build_http_client, data_dir_path, resolve_ffmpeg_path},
 };
 
 #[derive(Clone, Debug)]
@@ -342,13 +342,21 @@ impl DownloadManager {
             return Err("Select at least one stream to download.".to_owned());
         }
 
+        let ffmpeg_available = resolve_ffmpeg_path(req.ffmpeg_path.as_ref()).is_some();
+        let effective_merge = req.merge && ffmpeg_available;
+        let output_filename = if effective_merge {
+            req.output_filename.as_str()
+        } else {
+            ""
+        };
+
         let job_hash = compute_selection_hash(&req.selected_streams);
         let mux_plan = evaluate_mux_plan(
             &req.selected_streams,
             req.decrypt,
-            req.merge,
+            effective_merge,
             &req.download_dir,
-            &req.output_filename,
+            output_filename,
         );
 
         if mux_plan.output_path().is_some() {
@@ -925,13 +933,7 @@ async fn run_download_job(
 
     let final_output = match &mux_plan {
         MuxPlan::Mux { output_path, .. } => {
-            let ffmpeg = req
-                .ffmpeg_path
-                .as_ref()
-                .filter(|p| !p.as_os_str().is_empty() && p.exists())
-                .cloned()
-                .or_else(vsd::find_ffmpeg);
-            let Some(ffmpeg_bin) = ffmpeg else {
+            let Some(ffmpeg_bin) = resolve_ffmpeg_path(req.ffmpeg_path.as_ref()) else {
                 finish_with_error(
                     "ffmpeg could not be located. Install ffmpeg or configure its path in Settings."
                         .to_owned(),

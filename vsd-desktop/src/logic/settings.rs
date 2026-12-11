@@ -75,13 +75,16 @@ impl Default for AppSettings {
     }
 }
 
+pub fn resolve_ffmpeg_path(configured: Option<&PathBuf>) -> Option<PathBuf> {
+    configured
+        .filter(|p| !p.as_os_str().is_empty() && p.exists())
+        .cloned()
+        .or_else(vsd::find_ffmpeg)
+}
+
 impl AppSettings {
     pub fn resolved_ffmpeg(&self) -> Option<PathBuf> {
-        self.ffmpeg_path
-            .as_ref()
-            .filter(|p| !p.as_os_str().is_empty() && p.exists())
-            .cloned()
-            .or_else(vsd::find_ffmpeg)
+        resolve_ffmpeg_path(self.ffmpeg_path.as_ref())
     }
 
     pub fn effective_download_dir(&self) -> PathBuf {
