@@ -1,4 +1,4 @@
-use std::sync::Arc;
+use std::{path::PathBuf, sync::Arc};
 
 use gpui_kit::{
     AppContext as _, Context, Entity, IntoElement, ParentElement, Render, SharedString, Styled,
@@ -21,18 +21,62 @@ use gpui_kit::{
 };
 
 use crate::{
-    logic::downloader::{DownloadManager, DownloadManagerEvent},
-    ui::{
-        SettingsGlobal,
-        motion::page_enter,
-        views::{
-            ActiveSection, CaptureToSaveEvent, DownloadQueuedEvent, SaveToLicenseEvent,
-            about_view::AboutView, capture_view::CaptureView, downloads_view::DownloadsView,
-            format_bytes, license_view::LicenseView, save_view::SaveView,
-            settings_view::SettingsView,
-        },
-    },
+    about::AboutView,
+    capture::CaptureView,
+    downloads::{DownloadManager, DownloadManagerEvent, DownloadsView},
+    drm::DrmSystem,
+    license::LicenseView,
+    motion::page_enter,
+    save::SaveView,
+    settings::{SettingsGlobal, SettingsView},
+    widgets::format_bytes,
 };
+
+/// Top-level workspace sections shown in the primary sidebar.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum ActiveSection {
+    Save,
+    Capture,
+    License,
+    Downloads,
+    Settings,
+    About,
+}
+
+impl ActiveSection {
+    pub fn title(&self) -> &'static str {
+        match self {
+            Self::Save => "Save",
+            Self::Capture => "Capture",
+            Self::License => "License",
+            Self::Downloads => "Downloads",
+            Self::Settings => "Settings",
+            Self::About => "About",
+        }
+    }
+}
+
+/// Event emitted when `CaptureView` forwards a captured request to `SaveView`.
+#[derive(Debug, Clone)]
+pub struct CaptureToSaveEvent {
+    pub url: String,
+    pub headers: Vec<(String, String)>,
+    pub cookies_netscape: Option<String>,
+    pub cookies_file: Option<PathBuf>,
+}
+
+/// Event emitted when `SaveView` queues a new download and wants to switch to
+/// the Downloads view.
+#[derive(Debug, Clone, Copy)]
+pub struct DownloadQueuedEvent;
+
+/// Event emitted when `SaveView` requests license keys for a specific PSSH box
+/// in `LicenseView`.
+#[derive(Debug, Clone)]
+pub struct SaveToLicenseEvent {
+    pub pssh_base64: String,
+    pub system: DrmSystem,
+}
 
 pub struct VsdApp {
     active_section: ActiveSection,

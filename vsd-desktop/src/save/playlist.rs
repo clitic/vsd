@@ -1,8 +1,87 @@
-use vsd::playlist::{MediaPlaylist, MediaType};
+use std::path::PathBuf;
+
+use vsd::{
+    PlaylistDownloader,
+    playlist::{MasterPlaylist, MediaPlaylist, MediaType},
+};
+
+use crate::{
+    drm::{StreamEncryptionInfo, inspect_streams_encryption},
+    settings::build_http_client,
+};
+
+#[derive(Clone, Debug)]
+pub(super) struct ParsePlaylistRequest {
+    pub input: String,
+    pub base_url: Option<String>,
+    pub headers: Vec<(String, String)>,
+    pub cookies_netscape: Option<String>,
+    pub cookies_file: Option<PathBuf>,
+    pub proxy: Option<String>,
+    pub query: Option<String>,
+    pub clip: Option<String>,
+    pub retries: u8,
+    pub threads: u8,
+}
+
+#[derive(Clone, Debug)]
+pub(super) struct LoadedPlaylist {
+    pub master: MasterPlaylist,
+    pub encryption_infos: Vec<StreamEncryptionInfo>,
+}
+
+pub(super) async fn parse_and_inspect_playlist(
+    req: ParsePlaylistRequest,
+) -> Result<LoadedPlaylist, String> {
+    let client = build_http_client(
+        &req.headers,
+        req.cookies_netscape.as_deref(),
+        req.cookies_file.as_deref(),
+        req.proxy.as_deref(),
+    )?;
+
+    let mut dl = PlaylistDownloader::new(&client)
+        .retries(req.retries.clamp(1, 20))
+        .threads(req.threads.clamp(1, 16));
+
+    if let Some(base_url) = req
+        .base_url
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
+        let parsed = base_url
+            .parse::<vsd::reqwest::Url>()
+            .map_err(|e| format!("Invalid base URL '{base_url}': {e}"))?;
+        dl = dl.base_url(parsed);
+    }
+    if let Some(query) = req
+        .query
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
+        dl = dl.query(query);
+    }
+    if let Some(clip) = req.clip.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+        dl = dl.clip(clip).map_err(|e| e.to_string())?;
+    }
+
+    let mp = dl
+        .parse(req.input.trim(), false)
+        .await
+        .map_err(|e| format!("Failed to parse playlist: {e}"))?;
+
+    let encryption_infos = inspect_streams_encryption(dl.get_config(), &mp.streams).await;
+    Ok(LoadedPlaylist {
+        master: mp,
+        encryption_infos,
+    })
+}
 
 /// Selects default stream indices matching `vsd`'s `"b+s+allund"` rule:
 /// first video, first audio, first subtitles, and all undefined streams.
-pub fn select_default_streams(streams: &[MediaPlaylist]) -> Vec<usize> {
+pub(super) fn select_default_streams(streams: &[MediaPlaylist]) -> Vec<usize> {
     let mut selected = Vec::new();
     for target in [MediaType::Video, MediaType::Audio, MediaType::Subtitles] {
         if let Some(ix) = streams.iter().position(|s| s.media_type == target) {
@@ -18,7 +97,7 @@ pub fn select_default_streams(streams: &[MediaPlaylist]) -> Vec<usize> {
 }
 
 #[derive(Clone, Debug)]
-pub struct StreamSummary {
+pub(super) struct StreamSummary {
     pub index: usize,
     pub id: String,
     pub media_type: MediaType,
@@ -93,7 +172,7 @@ pub fn format_stream_label(stream: &MediaPlaylist) -> String {
     parts.join(" \u{00b7} ")
 }
 
-pub fn summarize_stream(index: usize, stream: &MediaPlaylist) -> StreamSummary {
+pub(super) fn summarize_stream(index: usize, stream: &MediaPlaylist) -> StreamSummary {
     let primary_label = match stream.media_type {
         MediaType::Video => stream
             .resolution
@@ -133,7 +212,7 @@ pub fn summarize_stream(index: usize, stream: &MediaPlaylist) -> StreamSummary {
     }
 }
 
-pub fn format_duration_hms(secs: f32) -> String {
+pub(super) fn format_duration_hms(secs: f32) -> String {
     let total = secs.max(0.0).round() as u64;
     let h = total / 3600;
     let m = (total % 3600) / 60;

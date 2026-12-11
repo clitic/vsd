@@ -1,17 +1,12 @@
-use std::sync::Arc;
-
 use gpui_kit::{
-    AnyElement, AppContext as _, ClipboardItem, Context, Entity, EventEmitter,
-    InteractiveElement as _, IntoElement, ParentElement, Render, SharedString,
-    StatefulInteractiveElement as _, Styled, Window,
+    AnyElement, ClipboardItem, Context, InteractiveElement as _, IntoElement, ParentElement,
+    SharedString, StatefulInteractiveElement as _, Styled,
     assets::IconName as LucideIcon,
     component::{
         ActiveTheme as _, Disableable as _, Icon, Sizable as _, StyledExt as _, WindowExt as _,
-        alert::Alert,
         button::{Button, ButtonVariants as _},
         group_box::{GroupBox, GroupBoxVariants as _},
         h_flex,
-        input::{Input, InputEvent, InputState},
         notification::Notification,
         scroll::ScrollableElement as _,
         tag::Tag,
@@ -21,265 +16,11 @@ use gpui_kit::{
     prelude::FluentBuilder as _,
 };
 
-use crate::{
-    logic::{
-        capture::{
-            CaptureEvent, CaptureOptions, CaptureSessionHandle, CapturedRequest,
-            DEFAULT_CAPTURE_EXTENSIONS, starts_capture_session, upsert_captured_request,
-        },
-        downloader::DownloadManager,
-    },
-    ui::{
-        SettingsGlobal,
-        motion::card_enter,
-        views::{
-            CaptureToSaveEvent, CookiesFileSelection, browse_cookies_file_into, input_paste_button,
-            load_cookies_button, page_header, paste_clipboard_into_input, render_cookies_badge,
-        },
-    },
-};
-
-pub struct CaptureView {
-    download_manager: Arc<DownloadManager>,
-
-    url_input: Entity<InputState>,
-    cookies: CookiesFileSelection,
-
-    capturing: bool,
-    status_error: Option<String>,
-    captured_requests: Vec<CapturedRequest>,
-    active_session: Option<CaptureSessionHandle>,
-
-    _subscriptions: Vec<gpui_kit::Subscription>,
-}
-
-impl EventEmitter<CaptureToSaveEvent> for CaptureView {}
+use super::CaptureView;
+use crate::{app::CaptureToSaveEvent, motion::card_enter};
 
 impl CaptureView {
-    pub fn new(
-        download_manager: Arc<DownloadManager>,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> Self {
-        let settings = cx.global::<SettingsGlobal>().0.clone();
-
-        let url_input =
-            cx.new(|cx| InputState::new(window, cx).placeholder("https://example.com/watch"));
-
-        let sub_url = cx.subscribe_in(
-            &url_input,
-            window,
-            |this, _, event: &InputEvent, window, cx| {
-                if matches!(event, InputEvent::PressEnter { .. }) && !this.capturing {
-                    this.start_capture(window, cx);
-                }
-            },
-        );
-        let sub_settings = cx.observe_global::<SettingsGlobal>(|this, cx| {
-            let current_default = cx
-                .global::<SettingsGlobal>()
-                .0
-                .defaults
-                .cookies_file
-                .clone();
-            if this.cookies.sync_default(current_default) {
-                cx.notify();
-            }
-        });
-
-        let cookies = CookiesFileSelection::from_default(settings.defaults.cookies_file.clone());
-
-        Self {
-            download_manager,
-            url_input,
-            cookies,
-            capturing: false,
-            status_error: None,
-            captured_requests: Vec::new(),
-            active_session: None,
-            _subscriptions: vec![sub_url, sub_settings],
-        }
-    }
-
-    fn paste_url_from_clipboard(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.capturing {
-            return;
-        }
-        if paste_clipboard_into_input(&self.url_input, window, cx) {
-            self.status_error = None;
-            cx.notify();
-        }
-    }
-
-    fn browse_cookies_file(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        browse_cookies_file_into(window, cx, |this, path, _| {
-            this.cookies.set_path(Some(path));
-        });
-    }
-
-    fn start_capture(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.capturing {
-            return;
-        }
-
-        let url = self.url_input.read(cx).value().trim().to_string();
-        if url.is_empty() {
-            self.status_error = Some("Enter a webpage URL before starting capture.".to_string());
-            cx.notify();
-            return;
-        }
-        if let Err(e) = vsd::reqwest::Url::parse(&url) {
-            self.status_error = Some(format!("Invalid webpage URL: {e}"));
-            cx.notify();
-            return;
-        }
-
-        let global_proxy = cx
-            .global::<SettingsGlobal>()
-            .0
-            .proxy
-            .as_deref()
-            .map(str::trim)
-            .filter(|p| !p.is_empty())
-            .map(ToOwned::to_owned);
-
-        let opts = CaptureOptions {
-            url,
-            cookies_file: self.cookies.path.clone(),
-            extensions: DEFAULT_CAPTURE_EXTENSIONS
-                .iter()
-                .map(|e| (*e).to_owned())
-                .collect(),
-            resource_types: vec!["fetch".to_owned(), "xhr".to_owned()],
-            proxy: global_proxy,
-        };
-
-        self.capturing = true;
-        self.status_error = None;
-
-        let (tx, rx) = async_channel::unbounded();
-        let handle = starts_capture_session(self.download_manager.runtime(), opts, tx);
-        self.active_session = Some(handle);
-        cx.notify();
-
-        cx.spawn_in(window, async move |this, cx| {
-            while let Ok(ev) = rx.recv().await {
-                let keep_going = this.update_in(cx, |this, _, cx| match ev {
-                    CaptureEvent::Started => {
-                        this.capturing = true;
-                        cx.notify();
-                        true
-                    }
-                    CaptureEvent::RequestCaptured(req) => {
-                        upsert_captured_request(&mut this.captured_requests, req);
-                        cx.notify();
-                        true
-                    }
-                    CaptureEvent::Error(err) => {
-                        this.status_error = Some(err);
-                        this.capturing = false;
-                        this.active_session = None;
-                        cx.notify();
-                        false
-                    }
-                    CaptureEvent::Stopped => {
-                        this.capturing = false;
-                        this.active_session = None;
-                        cx.notify();
-                        false
-                    }
-                });
-                match keep_going {
-                    Ok(true) => {}
-                    _ => break,
-                }
-            }
-        })
-        .detach();
-    }
-
-    fn stop_capture(&mut self, cx: &mut Context<Self>) {
-        if let Some(session) = self.active_session.take() {
-            session.stop();
-        }
-        self.capturing = false;
-        cx.notify();
-    }
-
-    fn render_controls(&self, cx: &mut Context<Self>) -> AnyElement {
-        let paste_btn = input_paste_button(
-            "paste-capture-url-btn",
-            self.capturing,
-            cx.listener(|this, _, window, cx| {
-                this.paste_url_from_clipboard(window, cx);
-            }),
-        );
-
-        let cookies_badge = render_cookies_badge(
-            &self.cookies,
-            "cap-clear-cookies",
-            self.capturing,
-            cx.listener(|this, _, _, cx| {
-                this.cookies.set_path(None);
-                cx.notify();
-            }),
-        );
-
-        GroupBox::new()
-            .fill()
-            .child(
-                v_flex()
-                    .w_full()
-                    .min_w_0()
-                    .gap_3()
-                    .child(
-                        h_flex()
-                            .gap_2()
-                            .items_center()
-                            .child(
-                                div().flex_1().min_w_0().child(
-                                    Input::new(&self.url_input)
-                                        .disabled(self.capturing)
-                                        .suffix(paste_btn),
-                                ),
-                            )
-                            .child(load_cookies_button(
-                                "cap-load-cookies-btn",
-                                self.capturing,
-                                cx.listener(|this, _, window, cx| {
-                                    this.browse_cookies_file(window, cx);
-                                }),
-                            ))
-                            .child(if self.capturing {
-                                Button::new("stop-capture-btn")
-                                    .danger()
-                                    .icon(Icon::new(LucideIcon::Close))
-                                    .label("Stop Capture")
-                                    .on_click(cx.listener(|this, _, _, cx| {
-                                        this.stop_capture(cx);
-                                    }))
-                            } else {
-                                Button::new("start-capture-btn")
-                                    .primary()
-                                    .icon(Icon::new(LucideIcon::Radar))
-                                    .label("Start Capture")
-                                    .on_click(cx.listener(|this, _, window, cx| {
-                                        this.start_capture(window, cx);
-                                    }))
-                            }),
-                    )
-                    .when_some(cookies_badge, |el, badge| el.child(badge))
-                    .when_some(self.status_error.as_ref(), |el, err| {
-                        el.child(
-                            Alert::error("capture-error-alert", err.clone())
-                                .with_size(gpui_kit::component::Size::Small),
-                        )
-                    }),
-            )
-            .into_any_element()
-    }
-
-    fn render_results(&self, cx: &mut Context<Self>) -> AnyElement {
+    pub(super) fn render_results(&self, cx: &mut Context<Self>) -> AnyElement {
         let cookies_file_fwd = self.cookies.path.clone();
         let total_count = self.captured_requests.len();
         let count_label = match total_count {
@@ -313,11 +54,10 @@ impl CaptureView {
                     .child(
                         Button::new("clear-captured-btn")
                             .ghost()
-                            .xsmall()
+                            .small()
                             .icon(Icon::new(LucideIcon::Trash))
-                            .label("Clear")
-                            .disabled(total_count == 0)
-                            .accessibility_label("Remove all captured links from this list")
+                            .label("Clear All")
+                            .disabled(self.captured_requests.is_empty())
                             .on_click(cx.listener(|this, _, _, cx| {
                                 this.captured_requests.clear();
                                 cx.notify();
@@ -511,24 +251,5 @@ impl CaptureView {
             "capture-links-card",
             cx,
         )
-    }
-}
-
-impl Render for CaptureView {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        v_flex()
-            .size_full()
-            .flex_1()
-            .min_h_0()
-            .p_6()
-            .gap_5()
-            .child(div().flex_shrink_0().child(page_header(
-                "Capture Network Streams",
-                "Capture .m3u, .m3u8, and .mpd playlist requests with headers and cookies in Chromium.",
-                None,
-                cx,
-            )))
-            .child(div().flex_shrink_0().child(self.render_controls(cx)))
-            .child(self.render_results(cx))
     }
 }

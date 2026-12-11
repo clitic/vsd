@@ -1,16 +1,6 @@
-pub mod about_view;
-pub mod capture_view;
-pub mod downloads_view;
-pub mod license_view;
-pub mod save_view;
-pub mod settings_view;
-
-use std::path::PathBuf;
-
 use gpui_kit::{
-    AnyElement, App, ClickEvent, Context, Entity, Focusable as _, InteractiveElement as _,
-    IntoElement, MouseButton, ParentElement, SharedString, StatefulInteractiveElement as _, Styled,
-    Window,
+    AnyElement, App, ClickEvent, Entity, Focusable as _, InteractiveElement as _, IntoElement,
+    MouseButton, ParentElement, SharedString, StatefulInteractiveElement as _, Styled, Window,
     assets::IconName as LucideIcon,
     component::{
         ActiveTheme as _, Colorize as _, Disableable as _, Icon, Sizable as _, Size,
@@ -21,63 +11,13 @@ use gpui_kit::{
         h_flex,
         input::{InputState, Textarea, TextareaState},
         notification::Notification,
-        tag::Tag,
         v_flex,
     },
     div,
     prelude::FluentBuilder as _,
 };
 
-use crate::logic::{
-    capture::count_netscape_cookies_in_file, drm::DrmSystem, settings::validate_proxy_url,
-};
-use crate::ui::SettingsGlobal;
-
-/// Top-level workspace sections shown in the primary sidebar.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub enum ActiveSection {
-    Save,
-    Capture,
-    License,
-    Downloads,
-    Settings,
-    About,
-}
-
-impl ActiveSection {
-    pub fn title(&self) -> &'static str {
-        match self {
-            Self::Save => "Save",
-            Self::Capture => "Capture",
-            Self::License => "License",
-            Self::Downloads => "Downloads",
-            Self::Settings => "Settings",
-            Self::About => "About",
-        }
-    }
-}
-
-/// Event emitted when `CaptureView` forwards a captured request to `SaveView`.
-#[derive(Debug, Clone)]
-pub struct CaptureToSaveEvent {
-    pub url: String,
-    pub headers: Vec<(String, String)>,
-    pub cookies_netscape: Option<String>,
-    pub cookies_file: Option<PathBuf>,
-}
-
-/// Event emitted when `SaveView` queues a new download and wants to switch to
-/// the Downloads view.
-#[derive(Debug, Clone, Copy)]
-pub struct DownloadQueuedEvent;
-
-/// Event emitted when `SaveView` requests license keys for a specific PSSH box
-/// in `LicenseView`.
-#[derive(Debug, Clone)]
-pub struct SaveToLicenseEvent {
-    pub pssh_base64: String,
-    pub system: DrmSystem,
-}
+use crate::settings::{SettingsGlobal, validate_proxy_url};
 
 /// Reusable page header with crisp typographic hierarchy.
 pub fn page_header(
@@ -124,35 +64,6 @@ pub fn field_label(text: impl Into<SharedString>, cx: &App) -> AnyElement {
         .into_any_element()
 }
 
-/// Keep a per-view cookies file `InputState` aligned with global default cookies
-/// whenever Settings changes, while respecting manual per-view overrides.
-pub fn sync_default_cookies_input(
-    input: &Entity<InputState>,
-    last_default: &mut Option<PathBuf>,
-    current_default: Option<PathBuf>,
-    window: &mut Window,
-    cx: &mut App,
-) {
-    if *last_default == current_default {
-        return;
-    }
-
-    let prev_str = last_default
-        .as_ref()
-        .map(|p| p.display().to_string())
-        .unwrap_or_default();
-    let next_str = current_default
-        .as_ref()
-        .map(|p| p.display().to_string())
-        .unwrap_or_default();
-    let current_val = input.read(cx).value().trim().to_string();
-
-    if (current_val == prev_str || current_val.is_empty()) && current_val != next_str {
-        input.update(cx, |inp, cx| inp.set_value(next_str, window, cx));
-    }
-    *last_default = current_default;
-}
-
 /// Trim clipboard text and replace `input`'s value, showing an informational
 /// notice when the clipboard has no non-empty text. Returns `true` if updated.
 pub fn paste_clipboard_into_input(
@@ -188,134 +99,9 @@ pub fn input_paste_button(
         .on_click(on_click)
 }
 
-/// Tracks an attached Netscape cookies file, its parsed cookie count, and
-/// synchronization with global Settings defaults while preserving manual edits.
-#[derive(Clone, Debug)]
-pub struct CookiesFileSelection {
-    pub path: Option<PathBuf>,
-    pub status: Option<Result<usize, String>>,
-    last_default: Option<PathBuf>,
-}
-
-impl CookiesFileSelection {
-    pub fn from_default(default_path: Option<PathBuf>) -> Self {
-        let status = default_path.as_deref().map(count_netscape_cookies_in_file);
-        Self {
-            path: default_path.clone(),
-            status,
-            last_default: default_path,
-        }
-    }
-
-    pub fn set_path(&mut self, path: Option<PathBuf>) {
-        self.status = path.as_deref().map(count_netscape_cookies_in_file);
-        self.path = path;
-    }
-
-    pub fn sync_default(&mut self, current_default: Option<PathBuf>) -> bool {
-        if self.last_default == current_default {
-            return false;
-        }
-        if self.path == self.last_default || self.path.is_none() {
-            self.set_path(current_default.clone());
-        }
-        self.last_default = current_default;
-        true
-    }
-}
-
-/// Render the attached cookies status chip (`Attached N cookies from ...` or
-/// orange parse warning) paired with a dustbin clear button.
-pub fn render_cookies_badge(
-    selection: &CookiesFileSelection,
-    clear_btn_id: impl Into<SharedString>,
-    disabled: bool,
-    on_clear: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
-) -> Option<AnyElement> {
-    let path = selection.path.as_ref()?;
-    let file_name = path
-        .file_name()
-        .map(|n| n.to_string_lossy().to_string())
-        .unwrap_or_else(|| path.display().to_string());
-    let tag = match &selection.status {
-        Some(Ok(count)) => {
-            let noun = if *count == 1 { "cookie" } else { "cookies" };
-            Tag::primary()
-                .small()
-                .child(format!("Attached {count} {noun} from {file_name}"))
-        }
-        Some(Err(_)) => Tag::warning()
-            .small()
-            .child(format!("Could not parse cookies from {file_name}")),
-        None => Tag::primary()
-            .small()
-            .child(format!("Attached cookies from {file_name}")),
-    };
-    let clear_id: SharedString = clear_btn_id.into();
-    Some(
-        h_flex()
-            .gap_1p5()
-            .items_center()
-            .child(tag)
-            .child(
-                Button::new(clear_id)
-                    .ghost()
-                    .xsmall()
-                    .icon(Icon::new(LucideIcon::Trash))
-                    .accessibility_label("Remove attached cookies")
-                    .disabled(disabled)
-                    .on_click(on_clear),
-            )
-            .into_any_element(),
-    )
-}
-
-/// Secondary outline `Load Cookies` button for selecting a Netscape cookies file.
-pub fn load_cookies_button(
-    id: impl Into<SharedString>,
-    disabled: bool,
-    on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
-) -> Button {
-    let id: SharedString = id.into();
-    Button::new(id)
-        .outline()
-        .icon(Icon::new(LucideIcon::Cookie))
-        .label("Load Cookies")
-        .accessibility_label("Attach Netscape cookies file")
-        .disabled(disabled)
-        .on_click(on_click)
-}
-
 /// Validate and return the normalized global proxy URL from `SettingsGlobal`.
 pub fn validated_global_proxy(cx: &App) -> Result<Option<String>, String> {
     validate_proxy_url(cx.global::<SettingsGlobal>().0.proxy.as_deref())
-}
-
-/// Open a file picker for Netscape `cookies.txt` and apply the chosen path to `V`.
-pub fn browse_cookies_file_into<V: 'static>(
-    window: &mut Window,
-    cx: &mut Context<V>,
-    apply: impl FnOnce(&mut V, PathBuf, &mut Context<V>) + 'static,
-) {
-    let rx = cx.prompt_for_paths(gpui_kit::PathPromptOptions {
-        files: true,
-        directories: false,
-        multiple: false,
-        prompt: Some("Select Netscape cookies.txt".into()),
-    });
-    cx.spawn_in(window, async move |this, cx| {
-        let Ok(Ok(Some(paths))) = rx.await else {
-            return;
-        };
-        let Some(path) = paths.into_iter().next() else {
-            return;
-        };
-        let _ = this.update_in(cx, |view, _, cx| {
-            apply(view, path, cx);
-            cx.notify();
-        });
-    })
-    .detach();
 }
 
 /// Multi-line textarea wrapped in a dedicated overflow-clipping content container

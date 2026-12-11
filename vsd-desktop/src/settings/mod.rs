@@ -1,3 +1,9 @@
+mod controls;
+mod view;
+
+pub use view::SettingsView;
+
+use gpui_kit::{App, Global};
 use serde::{Deserialize, Serialize};
 use std::{
     fs,
@@ -13,6 +19,27 @@ use vsd::{
         header::{HeaderMap, HeaderName, HeaderValue},
     },
 };
+
+/// Application settings stored in GPUI global state so views and the Settings
+/// screen stay synchronized without tight coupling.
+pub struct SettingsGlobal(pub AppSettings);
+
+impl Global for SettingsGlobal {}
+
+/// Update `SettingsGlobal` and persist settings to disk.
+pub fn update_and_save_settings<F>(cx: &mut App, mutate: F) -> Result<(), String>
+where
+    F: FnOnce(&mut AppSettings),
+{
+    let updated = {
+        let global = cx.global_mut::<SettingsGlobal>();
+        mutate(&mut global.0);
+        global.0.clone()
+    };
+    let save_res = save_settings(&updated);
+    cx.refresh_windows();
+    save_res
+}
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
@@ -125,7 +152,7 @@ pub fn parse_headers_lines(input: &str) -> Result<Vec<(String, String)>, String>
         }
         let Some((k, v)) = line.split_once(':') else {
             return Err(format!(
-                "Line {}: expected 'KEY: VALUE' header format, found '{}'.",
+                "Line {}: expected 'Key: Value' format, found '{}'.",
                 ix + 1,
                 line
             ));
@@ -133,7 +160,7 @@ pub fn parse_headers_lines(input: &str) -> Result<Vec<(String, String)>, String>
         let key = k.trim();
         let val = v.trim();
         if key.is_empty() {
-            return Err(format!("Line {}: header name cannot be empty.", ix + 1));
+            return Err(format!("Line {}: empty header name.", ix + 1));
         }
         HeaderName::from_bytes(key.as_bytes())
             .map_err(|e| format!("Line {}: invalid header name '{}': {e}", ix + 1, key))?;

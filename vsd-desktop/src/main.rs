@@ -1,15 +1,26 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
-mod logic;
-mod ui;
+mod about;
+mod app;
+mod capture;
+mod downloads;
+mod drm;
+mod license;
+mod motion;
+mod muxer;
+mod save;
+mod settings;
+mod theme;
+mod widgets;
 
 use gpui_kit::{
     AppContext as _, TaskExt as _, WindowBounds, WindowOptions, component::TitleBar, px, size,
 };
 
 use crate::{
-    logic::settings::load_settings,
-    ui::{SettingsGlobal, app::VsdApp, apply_dracula_theme},
+    app::VsdApp,
+    settings::{SettingsGlobal, load_settings},
+    theme::apply_dracula_theme,
 };
 
 fn main() {

@@ -16,7 +16,7 @@ use vsd::{
 };
 
 #[derive(Clone, Debug)]
-pub struct CaptureOptions {
+pub(super) struct CaptureOptions {
     pub url: String,
     pub cookies_file: Option<PathBuf>,
     pub extensions: Vec<String>,
@@ -25,7 +25,7 @@ pub struct CaptureOptions {
 }
 
 #[derive(Clone, Debug)]
-pub struct CapturedRequest {
+pub(super) struct CapturedRequest {
     pub id: u64,
     pub method: String,
     pub url: String,
@@ -38,7 +38,7 @@ pub struct CapturedRequest {
 }
 
 #[derive(Clone, Debug)]
-pub enum CaptureEvent {
+pub(super) enum CaptureEvent {
     Started,
     RequestCaptured(CapturedRequest),
     Stopped,
@@ -46,7 +46,7 @@ pub enum CaptureEvent {
 }
 
 #[derive(Clone)]
-pub struct CaptureSessionHandle {
+pub(super) struct CaptureSessionHandle {
     token: CancellationToken,
 }
 
@@ -56,10 +56,10 @@ impl CaptureSessionHandle {
     }
 }
 
-pub const DEFAULT_CAPTURE_EXTENSIONS: [&str; 3] = [".m3u", ".m3u8", ".mpd"];
+pub(super) const DEFAULT_CAPTURE_EXTENSIONS: [&str; 3] = [".m3u", ".m3u8", ".mpd"];
 
 /// Parse a Netscape `cookies.txt` file and return how many cookies it contains.
-pub fn count_netscape_cookies_in_file(path: &Path) -> Result<usize, String> {
+pub(super) fn count_netscape_cookies_in_file(path: &Path) -> Result<usize, String> {
     let raw = std::fs::read(path)
         .map_err(|e| format!("Failed to read cookies file '{}': {e}", path.display()))?;
     let parsed = Cookies::parse(&raw).map_err(|e| format!("Invalid cookies file: {e}"))?;
@@ -68,7 +68,7 @@ pub fn count_netscape_cookies_in_file(path: &Path) -> Result<usize, String> {
 
 /// Deduplicate captured requests by `(method, url)`, updating metadata in place
 /// while preserving the existing entry's ID so UI lists do not flicker or duplicate.
-pub fn upsert_captured_request(list: &mut Vec<CapturedRequest>, req: CapturedRequest) {
+pub(super) fn upsert_captured_request(list: &mut Vec<CapturedRequest>, req: CapturedRequest) {
     if let Some(existing) = list
         .iter_mut()
         .find(|item| item.url == req.url && item.method == req.method)
@@ -84,7 +84,7 @@ pub fn upsert_captured_request(list: &mut Vec<CapturedRequest>, req: CapturedReq
     }
 }
 
-pub fn matches_capture_url(raw_url: &str, extensions: &[String]) -> bool {
+fn matches_capture_url(raw_url: &str, extensions: &[String]) -> bool {
     if extensions.is_empty() {
         return true;
     }
@@ -96,7 +96,7 @@ pub fn matches_capture_url(raw_url: &str, extensions: &[String]) -> bool {
     extensions.iter().any(|ext| clean_url.ends_with(ext))
 }
 
-pub fn parse_resource_types(tokens: &[String]) -> Result<Vec<ResourceType>, String> {
+fn parse_resource_types(tokens: &[String]) -> Result<Vec<ResourceType>, String> {
     let mut parsed = Vec::new();
     for token in tokens {
         let rt = token
@@ -108,7 +108,7 @@ pub fn parse_resource_types(tokens: &[String]) -> Result<Vec<ResourceType>, Stri
     Ok(parsed)
 }
 
-pub fn starts_capture_session(
+pub(super) fn starts_capture_session(
     rt: &tokio::runtime::Runtime,
     options: CaptureOptions,
     tx: async_channel::Sender<CaptureEvent>,
@@ -249,7 +249,7 @@ async fn run_capture(
     Ok(())
 }
 
-pub fn extract_headers(request: &Request) -> Vec<(String, String)> {
+fn extract_headers(request: &Request) -> Vec<(String, String)> {
     let mut out = Vec::new();
     if let Value::Object(obj) = request.headers.inner() {
         for (key, value) in obj {
@@ -264,7 +264,7 @@ pub fn extract_headers(request: &Request) -> Vec<(String, String)> {
     out
 }
 
-pub fn extract_post_data(request: &Request) -> Option<String> {
+fn extract_post_data(request: &Request) -> Option<String> {
     let entries = request.post_data_entries.as_ref()?;
     let mut body = String::new();
     for entry in entries {
@@ -277,7 +277,7 @@ pub fn extract_post_data(request: &Request) -> Option<String> {
     (!body.is_empty()).then_some(body)
 }
 
-pub fn build_curl_command(request: &Request) -> String {
+fn build_curl_command(request: &Request) -> String {
     build_curl_command_parts(
         &request.method,
         &request.url,
@@ -286,7 +286,7 @@ pub fn build_curl_command(request: &Request) -> String {
     )
 }
 
-pub fn build_curl_command_parts(
+fn build_curl_command_parts(
     method: &str,
     url: &str,
     headers: &[(String, String)],
@@ -311,7 +311,7 @@ pub fn build_curl_command_parts(
     cmd
 }
 
-pub fn browser_cookies_to_netscape(cookies: &[BrowserCookie]) -> String {
+fn browser_cookies_to_netscape(cookies: &[BrowserCookie]) -> String {
     let mut out = String::from(
         "# Netscape HTTP Cookie File\n\
          # https://curl.se/docs/http-cookies.html\n\
@@ -342,7 +342,7 @@ pub fn browser_cookies_to_netscape(cookies: &[BrowserCookie]) -> String {
     out
 }
 
-pub fn netscape_to_cookie_params(raw: &[u8]) -> Result<Vec<CookieParam>, String> {
+fn netscape_to_cookie_params(raw: &[u8]) -> Result<Vec<CookieParam>, String> {
     let text = std::str::from_utf8(raw).map_err(|e| format!("Cookies file is not UTF-8: {e}"))?;
     // Validate syntax via vsd's Netscape parser first.
     let _ = Cookies::parse(raw).map_err(|e| format!("Invalid cookies file: {e}"))?;

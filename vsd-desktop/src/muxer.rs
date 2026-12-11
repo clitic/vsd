@@ -41,7 +41,8 @@ pub fn format_download_target(mux_plan: &MuxPlan, temp_dir: &Path) -> String {
             ..
         } => output_path
             .file_name()
-            .map(|f| f.to_string_lossy().into_owned())
+            .and_then(|n| n.to_str())
+            .map(str::to_owned)
             .unwrap_or_else(|| output_filename.clone()),
         MuxPlan::NoMux => std::path::absolute(temp_dir)
             .unwrap_or_else(|_| temp_dir.to_path_buf())
@@ -60,7 +61,8 @@ pub fn compute_selection_hash(streams: &[MediaPlaylist]) -> String {
         .map(|s| s.id.as_str())
         .collect::<Vec<_>>()
         .join("+");
-    blake3::hash(joined.as_bytes()).to_hex()[..7].to_owned()
+    let full_hex = blake3::hash(joined.as_bytes()).to_hex();
+    full_hex[..7].to_owned()
 }
 
 /// Checks whether `selected` can be muxed by ffmpeg and returns the default container extension.
