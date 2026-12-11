@@ -340,6 +340,22 @@ impl DownloadsView {
         }
     }
 
+    fn filter_tab(label: &'static str, count: usize, selected: bool, cx: &App) -> Tab {
+        let count_color = if selected {
+            cx.theme().foreground.opacity(0.7)
+        } else {
+            cx.theme().muted_foreground
+        };
+
+        Tab::new().label(label).suffix(
+            div()
+                .ml_1()
+                .text_xs()
+                .text_color(count_color)
+                .child(count.to_string()),
+        )
+    }
+
     fn render_toolbar(&self, cx: &mut Context<Self>) -> AnyElement {
         let active_count = self
             .snapshots
@@ -360,65 +376,84 @@ impl DownloadsView {
                 DownloadStatus::Completed | DownloadStatus::Cancelled
             )
         });
+        let selected_ix = self.filter_ix.min(2);
 
-        h_flex()
-            .w_full()
-            .min_w_0()
-            .gap_3()
-            .items_center()
-            .justify_between()
-            .flex_wrap()
-            .child(
-                TabBar::new("downloads-filter-tabs")
-                    .segmented()
-                    .small()
-                    .selected_index(self.filter_ix.min(2))
-                    .on_click(cx.listener(|this, ix: &usize, _, cx| {
-                        this.filter_ix = (*ix).min(2);
-                        cx.notify();
-                    }))
-                    .child(Tab::new().label(format!("All ({})", self.snapshots.len())))
-                    .child(Tab::new().label(format!("Active ({active_count})")))
-                    .child(Tab::new().label(format!("Finished ({finished_count})"))),
-            )
-            .child(
-                h_flex()
-                    .gap_2()
-                    .items_center()
-                    .child(
+        let has_queue_actions = has_active || has_resumable;
+        let has_any_actions = has_queue_actions || has_finished;
+
+        let actions = has_any_actions.then(|| {
+            h_flex()
+                .flex_shrink_0()
+                .items_center()
+                .gap_1()
+                .when(has_active, |el| {
+                    el.child(
                         Button::new("dl-pause-all")
-                            .outline()
+                            .ghost()
                             .small()
                             .icon(Icon::new(LucideIcon::Pause))
                             .label("Pause All")
-                            .disabled(!has_active)
                             .on_click(cx.listener(|this, _, _, _| {
                                 this.download_manager.pause_all();
                             })),
                     )
-                    .child(
+                })
+                .when(has_resumable, |el| {
+                    el.child(
                         Button::new("dl-resume-all")
-                            .outline()
+                            .ghost()
                             .small()
                             .icon(Icon::new(LucideIcon::Play))
                             .label("Resume All")
-                            .disabled(!has_resumable)
                             .on_click(cx.listener(|this, _, _, _| {
                                 this.download_manager.resume_all();
                             })),
                     )
-                    .child(
+                })
+                .when(has_queue_actions && has_finished, |el| {
+                    el.child(div().mx_1().w(px(1.)).h_3p5().bg(cx.theme().border))
+                })
+                .when(has_finished, |el| {
+                    el.child(
                         Button::new("dl-clear-finished")
                             .ghost()
                             .small()
                             .icon(Icon::new(LucideIcon::Trash))
                             .label("Clear Finished")
-                            .disabled(!has_finished)
                             .on_click(cx.listener(|this, _, _, _| {
                                 this.download_manager.clear_finished();
                             })),
-                    ),
-            )
+                    )
+                })
+        });
+
+        TabBar::new("downloads-filter-tabs")
+            .underline()
+            .small()
+            .selected_index(selected_ix)
+            .on_click(cx.listener(|this, ix: &usize, _, cx| {
+                this.filter_ix = (*ix).min(2);
+                cx.notify();
+            }))
+            .child(Self::filter_tab(
+                "All",
+                self.snapshots.len(),
+                selected_ix == 0,
+                cx,
+            ))
+            .child(Self::filter_tab(
+                "Active",
+                active_count,
+                selected_ix == 1,
+                cx,
+            ))
+            .child(Self::filter_tab(
+                "Finished",
+                finished_count,
+                selected_ix == 2,
+                cx,
+            ))
+            .when_some(actions, |bar, el| bar.suffix(el))
             .into_any_element()
     }
 
@@ -754,18 +789,10 @@ impl DownloadsView {
         let expanded = self.expanded_jobs.contains(&id);
 
         let is_muxed_ready = job.mux_plan.will_mux() && job.status == DownloadStatus::Completed;
-        let (open_icon, open_tooltip, open_a11y) = if is_muxed_ready {
-            (
-                LucideIcon::ExternalLink,
-                "Open file",
-                "Open downloaded file",
-            )
+        let (open_icon, open_a11y) = if is_muxed_ready {
+            (LucideIcon::ExternalLink, "Open downloaded file")
         } else {
-            (
-                LucideIcon::FolderOpen,
-                "Open folder",
-                "Open download folder",
-            )
+            (LucideIcon::FolderOpen, "Open download folder")
         };
         let stream_rows = Self::render_stream_rows(job, cx);
 
@@ -844,7 +871,6 @@ impl DownloadsView {
                                                 .ghost()
                                                 .small()
                                                 .icon(Icon::new(LucideIcon::Pause))
-                                                .tooltip("Pause download")
                                                 .accessibility_label("Pause download")
                                                 .on_click(cx.listener(move |this, _, _, _| {
                                                     this.download_manager.pause_job(id);
@@ -860,7 +886,6 @@ impl DownloadsView {
                                             .ghost()
                                             .small()
                                             .icon(Icon::new(LucideIcon::Play))
-                                            .tooltip("Resume download")
                                             .accessibility_label("Resume download")
                                             .on_click(cx.listener(move |this, _, window, cx| {
                                                 if let Err(e) = this.download_manager.resume_job(id)
@@ -878,7 +903,6 @@ impl DownloadsView {
                                             .ghost()
                                             .small()
                                             .icon(Icon::new(open_icon))
-                                            .tooltip(open_tooltip)
                                             .accessibility_label(open_a11y)
                                             .on_click(cx.listener(move |this, _, window, cx| {
                                                 this.open_job_target(id, window, cx);
@@ -889,7 +913,6 @@ impl DownloadsView {
                                             .ghost()
                                             .small()
                                             .icon(Icon::new(LucideIcon::Trash))
-                                            .tooltip("Delete or remove")
                                             .accessibility_label("Delete or remove download")
                                             .on_click(cx.listener(move |this, _, window, cx| {
                                                 this.confirm_remove_job(id, window, cx);
@@ -1022,7 +1045,7 @@ impl Render for DownloadsView {
                     .px_6()
                     .pt_6()
                     .pb_5()
-                    .gap_5()
+                    .gap_4()
                     .child(page_header(
                         "Downloads",
                         "Track active transfers, pause or resume jobs, and inspect per-stream progress.",

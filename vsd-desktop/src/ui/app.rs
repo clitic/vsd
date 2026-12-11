@@ -310,7 +310,18 @@ impl Render for VsdApp {
                 .child(download_dir.display().to_string()),
         );
 
-        let status_bar = StatusBar::new().left(status_left);
+        let status_right = h_flex().items_center().child(
+            Button::new("footer-github")
+                .ghost()
+                .xsmall()
+                .icon(Icon::new(LucideIcon::Github))
+                .accessibility_label("Open vsd repository on GitHub")
+                .on_click(|_, _, cx| {
+                    cx.open_url("https://github.com/clitic/vsd");
+                }),
+        );
+
+        let status_bar = StatusBar::new().left(status_left).right(status_right);
 
         v_flex()
             .size_full()
