@@ -105,17 +105,14 @@ pub fn default_download_dir() -> PathBuf {
         .join("vsd-downloads")
 }
 
-pub fn settings_file_path() -> PathBuf {
-    dirs::config_dir()
-        .unwrap_or_else(|| PathBuf::from(".vsd-gui"))
-        .join("vsd-gui")
-        .join("settings.json")
-}
-
 pub fn data_dir_path() -> PathBuf {
     dirs::data_local_dir()
-        .unwrap_or_else(|| PathBuf::from(".vsd-gui"))
-        .join("vsd-gui")
+        .unwrap_or_else(|| PathBuf::from("."))
+        .join("vsd-desktop")
+}
+
+pub fn settings_file_path() -> PathBuf {
+    data_dir_path().join("settings.json")
 }
 
 pub fn load_settings() -> AppSettings {

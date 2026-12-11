@@ -8,7 +8,7 @@ on:
 
 env:
   CARGO_TERM_COLOR: always
-  PROTOC_VERSION: "36.2"
+  PROTOC_VERSION: "37.0"
 
 jobs:
   build:
