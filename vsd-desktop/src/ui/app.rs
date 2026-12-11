@@ -10,7 +10,7 @@ use gpui_kit::{
         button::{Button, ButtonVariants as _},
         h_flex,
         notification::Notification,
-        sidebar::{Sidebar, SidebarCollapsible, SidebarMenu, SidebarMenuItem},
+        sidebar::{SidebarItem as _, SidebarMenu, SidebarMenuItem},
         status_bar::StatusBar,
         tag::Tag,
         v_flex,
@@ -27,8 +27,9 @@ use crate::{
         motion::page_enter,
         views::{
             ActiveSection, CaptureToSaveEvent, DownloadQueuedEvent, SaveToLicenseEvent,
-            capture_view::CaptureView, downloads_view::DownloadsView, format_bytes,
-            license_view::LicenseView, save_view::SaveView, settings_view::SettingsView,
+            about_view::AboutView, capture_view::CaptureView, downloads_view::DownloadsView,
+            format_bytes, license_view::LicenseView, save_view::SaveView,
+            settings_view::SettingsView,
         },
     },
 };
@@ -41,6 +42,7 @@ pub struct VsdApp {
     license_view: Entity<LicenseView>,
     downloads_view: Entity<DownloadsView>,
     settings_view: Entity<SettingsView>,
+    about_view: Entity<AboutView>,
 
     active_downloads_count: usize,
     total_speed_bps: f64,
@@ -75,6 +77,7 @@ impl VsdApp {
         let license_view = cx.new(|cx| LicenseView::new(download_manager.clone(), window, cx));
         let downloads_view = cx.new(|_| DownloadsView::new(download_manager.clone()));
         let settings_view = cx.new(|cx| SettingsView::new(window, cx));
+        let about_view = cx.new(|_| AboutView::new());
 
         let sub_capture = cx.subscribe_in(
             &capture_view,
@@ -134,9 +137,11 @@ impl VsdApp {
                         });
                         cx.notify();
                     }
-                    DownloadManagerEvent::JobCompleted { title, output, .. } => {
-                        let msg = format!("Completed '{title}' -> {}", output.display());
-                        window.push_notification(Notification::success(msg), cx);
+                    DownloadManagerEvent::JobCompleted { target, .. } => {
+                        window.push_notification(
+                            Notification::success(format!("{target} download finished.")),
+                            cx,
+                        );
                     }
                     DownloadManagerEvent::JobFailed { title, error, .. } => {
                         window.push_notification(
@@ -159,13 +164,14 @@ impl VsdApp {
             license_view,
             downloads_view,
             settings_view,
+            about_view,
             active_downloads_count: 0,
             total_speed_bps: 0.0,
             _subscriptions: vec![sub_settings, sub_capture, sub_queued, sub_license],
         }
     }
 
-    fn render_sidebar(&self, cx: &mut Context<Self>) -> Sidebar<SidebarMenu> {
+    fn render_sidebar(&self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let active = self.active_section;
         let active_count = self.active_downloads_count;
 
@@ -196,21 +202,51 @@ impl VsdApp {
                 cx.notify();
             }));
 
-        Sidebar::new("app-sidebar")
+        let save_item = nav_item(ActiveSection::Save, LucideIcon::Download);
+        let capture_item = nav_item(ActiveSection::Capture, LucideIcon::Radar);
+        let license_item = nav_item(ActiveSection::License, LucideIcon::KeyRound);
+        let settings_item = nav_item(ActiveSection::Settings, LucideIcon::Settings);
+        let about_item = nav_item(ActiveSection::About, LucideIcon::Info);
+
+        let top_menu = SidebarMenu::new()
+            .children([save_item, capture_item, license_item, downloads_item])
+            .render("sidebar-main-menu", window, cx)
+            .into_any_element();
+
+        let bottom_menu = SidebarMenu::new()
+            .children([settings_item, about_item])
+            .render("sidebar-bottom-menu", window, cx)
+            .into_any_element();
+
+        let theme = cx.theme();
+        let sidebar_bg = theme.sidebar;
+        let sidebar_fg = theme.sidebar_foreground;
+        let sidebar_border = theme.sidebar_border;
+
+        v_flex()
             .w(rems(11.))
-            .collapsible(SidebarCollapsible::None)
-            .child(SidebarMenu::new().children([
-                nav_item(ActiveSection::Save, LucideIcon::Download),
-                nav_item(ActiveSection::Capture, LucideIcon::Radar),
-                nav_item(ActiveSection::License, LucideIcon::KeyRound),
-                downloads_item,
-                nav_item(ActiveSection::Settings, LucideIcon::Settings),
-            ]))
+            .h_full()
+            .flex_shrink_0()
+            .bg(sidebar_bg)
+            .text_color(sidebar_fg)
+            .border_r_1()
+            .border_color(sidebar_border)
+            .p_2()
+            .justify_between()
+            .gap_2()
+            .child(div().flex_1().min_h_0().child(top_menu))
+            .child(
+                div()
+                    .pt_2()
+                    .border_t_1()
+                    .border_color(sidebar_border)
+                    .child(bottom_menu),
+            )
     }
 }
 
 impl Render for VsdApp {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let settings = cx.global::<SettingsGlobal>().0.clone();
 
         let title_bar = TitleBar::new().child(
@@ -272,6 +308,7 @@ impl Render for VsdApp {
             ActiveSection::License => self.license_view.clone().into_any_element(),
             ActiveSection::Downloads => self.downloads_view.clone().into_any_element(),
             ActiveSection::Settings => self.settings_view.clone().into_any_element(),
+            ActiveSection::About => self.about_view.clone().into_any_element(),
         };
 
         let page_id = SharedString::from(format!("active-page-{:?}", self.active_section));
@@ -290,7 +327,7 @@ impl Render for VsdApp {
             .flex_1()
             .min_h_0()
             .items_stretch()
-            .child(self.render_sidebar(cx))
+            .child(self.render_sidebar(window, cx))
             .child(
                 div()
                     .flex_1()

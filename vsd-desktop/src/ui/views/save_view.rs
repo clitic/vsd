@@ -43,7 +43,7 @@ use crate::{
         },
         muxer::{
             MuxPlan, compute_selection_hash, default_container_ext, evaluate_mux_plan,
-            validate_custom_output_filename,
+            format_download_target, validate_custom_output_filename,
         },
         settings::{format_headers_lines, merge_headers, parse_headers_lines},
     },
@@ -314,13 +314,10 @@ impl SaveView {
             }
             other => {
                 let placeholder = match &other {
-                    Some(MuxPlan::NoMux { .. }) => {
-                        let folder = download_dir.join(compute_selection_hash(&selected));
-                        std::path::absolute(&folder)
-                            .unwrap_or(folder)
-                            .display()
-                            .to_string()
-                    }
+                    Some(plan @ MuxPlan::NoMux { .. }) => format_download_target(
+                        plan,
+                        &download_dir.join(compute_selection_hash(&selected)),
+                    ),
                     _ => "Select at least one stream above to enable download.".to_owned(),
                 };
                 let current_val = self.output_input.read(cx).value().to_string();
@@ -752,10 +749,7 @@ impl SaveView {
         let query = Self::optional_non_empty(&self.query_input.read(cx).value());
         let clip = Self::optional_non_empty(&self.clip_input.read(cx).value());
         let (cookies_file, cookies_netscape) = self.collect_cookies(cx);
-        let title = mux_plan
-            .output_path()
-            .and_then(|p| p.file_name().map(|f| f.to_string_lossy().to_string()))
-            .unwrap_or_else(|| format!("Unmuxed ({selection_hash})"));
+        let target = format_download_target(&mux_plan, &download_dir.join(&selection_hash));
 
         let req = DownloadJobRequest {
             source_url: self.loaded_source_input.clone(),
@@ -781,7 +775,7 @@ impl SaveView {
         match self.download_manager.start_job(req) {
             Ok(_) => {
                 window.push_notification(
-                    Notification::success(format!("Started download: {title}")),
+                    Notification::success(format!("{target} download started.")),
                     cx,
                 );
                 cx.emit(DownloadQueuedEvent);

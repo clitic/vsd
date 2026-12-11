@@ -22,7 +22,8 @@ use crate::logic::{
     format_select::format_stream_label,
     muxer::{
         MuxPlan, check_output_conflict, clean_temp_dir, compute_selection_hash, evaluate_mux_plan,
-        run_ffmpeg_mux, unmuxed_streams_downloaded, validate_custom_output_filename,
+        format_download_target, run_ffmpeg_mux, unmuxed_streams_downloaded,
+        validate_custom_output_filename,
     },
     settings::{build_http_client, data_dir_path, resolve_ffmpeg_path},
 };
@@ -209,7 +210,7 @@ pub enum DownloadManagerEvent {
     JobsChanged(Vec<DownloadJobSnapshot>),
     JobCompleted {
         id: u64,
-        title: String,
+        target: String,
         output: PathBuf,
     },
     JobFailed {
@@ -1149,11 +1150,12 @@ async fn run_download_job(
         MuxPlan::NoMux { .. } => temp_dir.clone(),
     };
 
+    let target = format_download_target(&mux_plan, &temp_dir);
     job_guard.completed = true;
-    let (title, batch, events_tx) = {
+    let (batch, events_tx) = {
         let mut guard = store.lock().unwrap();
         guard.active_tokens.remove(&id);
-        let title = if let Some(job) = guard.jobs.iter_mut().find(|j| j.id == id) {
+        if let Some(job) = guard.jobs.iter_mut().find(|j| j.id == id) {
             job.status = DownloadStatus::Completed;
             job.overall_percent = 100.0;
             job.speed_bps = 0.0;
@@ -1161,18 +1163,15 @@ async fn run_download_job(
             job.elapsed_secs = base_elapsed + job_started.elapsed().as_secs();
             job.output_path = Some(final_output.clone());
             job.error = None;
-            job.title.clone()
-        } else {
-            initial.title.clone()
-        };
+        }
         let batch = take_next_schedulable_jobs(&mut guard);
         guard.emit(true);
-        (title, batch, guard.events_tx.clone())
+        (batch, guard.events_tx.clone())
     };
     spawn_scheduled_jobs(&tokio::runtime::Handle::current(), &store, batch);
     let _ = events_tx.try_send(DownloadManagerEvent::JobCompleted {
         id,
-        title,
+        target,
         output: final_output,
     });
 }

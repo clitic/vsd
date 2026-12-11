@@ -1,3 +1,4 @@
+pub mod about_view;
 pub mod capture_view;
 pub mod downloads_view;
 pub mod license_view;
@@ -35,6 +36,7 @@ pub enum ActiveSection {
     License,
     Downloads,
     Settings,
+    About,
 }
 
 impl ActiveSection {
@@ -45,6 +47,7 @@ impl ActiveSection {
             Self::License => "License",
             Self::Downloads => "Downloads",
             Self::Settings => "Settings",
+            Self::About => "About",
         }
     }
 }

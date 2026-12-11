@@ -35,6 +35,24 @@ impl MuxPlan {
     }
 }
 
+/// Formats the user-facing destination name (`filename` when muxed, `directory` path when unmuxed).
+pub fn format_download_target(mux_plan: &MuxPlan, temp_dir: &Path) -> String {
+    match mux_plan {
+        MuxPlan::Mux {
+            output_filename,
+            output_path,
+            ..
+        } => output_path
+            .file_name()
+            .map(|f| f.to_string_lossy().into_owned())
+            .unwrap_or_else(|| output_filename.clone()),
+        MuxPlan::NoMux { .. } => std::path::absolute(temp_dir)
+            .unwrap_or_else(|_| temp_dir.to_path_buf())
+            .display()
+            .to_string(),
+    }
+}
+
 /// Computes the first 7 hex characters of the BLAKE3 hash of `{id1}+{id2}...`.
 pub fn compute_selection_hash(streams: &[MediaPlaylist]) -> String {
     if streams.is_empty() {
@@ -162,10 +180,7 @@ pub fn evaluate_mux_plan(
         {
             (trimmed.to_owned(), ext.to_ascii_lowercase())
         } else {
-            (
-                format!("{trimmed}.{default_ext}"),
-                default_ext.to_owned(),
-            )
+            (format!("{trimmed}.{default_ext}"), default_ext.to_owned())
         }
     };
 
@@ -239,7 +254,10 @@ pub fn unmuxed_streams_downloaded(selected: &[MediaPlaylist], temp_dir: &Path) -
     })
 }
 
-pub fn check_output_conflict(output_path: &Path, active_output_paths: &[PathBuf]) -> Option<String> {
+pub fn check_output_conflict(
+    output_path: &Path,
+    active_output_paths: &[PathBuf],
+) -> Option<String> {
     if active_output_paths.iter().any(|p| p == output_path) {
         return Some(format!(
             "File '{}' is already being downloaded.",
@@ -406,9 +424,12 @@ pub async fn run_ffmpeg_mux(
 pub async fn clean_temp_dir(streams: &[Stream], temp_dir: &Path) -> Result<(), String> {
     for stream in streams {
         if stream.path.exists() {
-            fs::remove_file(&stream.path)
-                .await
-                .map_err(|e| format!("Failed to remove temp file '{}': {e}", stream.path.display()))?;
+            fs::remove_file(&stream.path).await.map_err(|e| {
+                format!(
+                    "Failed to remove temp file '{}': {e}",
+                    stream.path.display()
+                )
+            })?;
         }
     }
     if temp_dir.exists() {
