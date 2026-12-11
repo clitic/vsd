@@ -397,16 +397,17 @@ pub fn headers_field(
         .child(headers_textarea(state, false, window, cx))
         .when_some(error, |el, err| {
             el.child(
-                div().pt_1p5().child(
-                    Alert::error(error_id, err).with_size(gpui_kit::component::Size::Small),
-                ),
+                div()
+                    .pt_1p5()
+                    .child(Alert::error(error_id, err).with_size(gpui_kit::component::Size::Small)),
             )
         })
         .into_any_element()
 }
 
-/// Collapsible `Extra Options` toggle row and container shared by Save and License forms.
-pub fn extra_options_collapsible(
+/// Collapsible toggle row and content container shared across forms and job cards.
+pub fn collapsible_section(
+    title: impl Into<SharedString>,
     toggle_id: impl Into<SharedString>,
     motion_id: impl Into<SharedString>,
     open: bool,
@@ -419,6 +420,7 @@ pub fn extra_options_collapsible(
         component::collapsible::Collapsible,
     };
 
+    let title: SharedString = title.into();
     let toggle_id: SharedString = toggle_id.into();
     let motion_id: SharedString = motion_id.into();
     let chev = if open {
@@ -451,7 +453,7 @@ pub fn extra_options_collapsible(
                         .text_xs()
                         .font_medium()
                         .text_color(cx.theme().muted_foreground)
-                        .child("Extra Options"),
+                        .child(title),
                 ),
         )
         .child(
@@ -467,4 +469,22 @@ pub fn extra_options_collapsible(
         .child(toggle)
         .content(content)
         .into_any_element()
+}
+
+/// Format a byte count with a space between value and binary unit (e.g. `25.5 MiB`).
+pub fn format_bytes(bytes: usize) -> String {
+    const KIB: f64 = 1024.0;
+    const MIB: f64 = KIB * 1024.0;
+    const GIB: f64 = MIB * 1024.0;
+
+    let value = bytes as f64;
+    if value >= GIB {
+        format!("{:.1} GiB", value / GIB)
+    } else if value >= MIB {
+        format!("{:.1} MiB", value / MIB)
+    } else if value >= KIB {
+        format!("{:.1} KiB", value / KIB)
+    } else {
+        format!("{bytes} B")
+    }
 }

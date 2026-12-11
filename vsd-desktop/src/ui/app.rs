@@ -1,8 +1,8 @@
 use std::sync::Arc;
 
 use gpui_kit::{
-    AppContext as _, Context, Entity, IntoElement, ParentElement, Render,
-    SharedString, Styled, Subscription, Window,
+    AppContext as _, Context, Entity, IntoElement, ParentElement, Render, SharedString, Styled,
+    Subscription, Window,
     assets::IconName as LucideIcon,
     component::{
         ActiveTheme as _, Icon, Sizable as _, StyledExt as _, TitleBar, WindowExt as _,
@@ -16,9 +16,9 @@ use gpui_kit::{
         v_flex,
     },
     div,
-    prelude::FluentBuilder as _, rems,
+    prelude::FluentBuilder as _,
+    rems,
 };
-use vsd::progress::ByteSize;
 
 use crate::{
     logic::downloader::{DownloadManager, DownloadManagerEvent},
@@ -27,8 +27,8 @@ use crate::{
         motion::page_enter,
         views::{
             ActiveSection, CaptureToSaveEvent, DownloadQueuedEvent, SaveToLicenseEvent,
-            capture_view::CaptureView, downloads_view::DownloadsView, license_view::LicenseView,
-            save_view::SaveView, settings_view::SettingsView,
+            capture_view::CaptureView, downloads_view::DownloadsView, format_bytes,
+            license_view::LicenseView, save_view::SaveView, settings_view::SettingsView,
         },
     },
 };
@@ -199,15 +199,13 @@ impl VsdApp {
         Sidebar::new("app-sidebar")
             .w(rems(11.))
             .collapsible(SidebarCollapsible::None)
-            .child(
-                SidebarMenu::new().children([
-                    nav_item(ActiveSection::Save, LucideIcon::Download),
-                    nav_item(ActiveSection::Capture, LucideIcon::Radar),
-                    nav_item(ActiveSection::License, LucideIcon::KeyRound),
-                    downloads_item,
-                    nav_item(ActiveSection::Settings, LucideIcon::Settings),
-                ]),
-            )
+            .child(SidebarMenu::new().children([
+                nav_item(ActiveSection::Save, LucideIcon::Download),
+                nav_item(ActiveSection::Capture, LucideIcon::Radar),
+                nav_item(ActiveSection::License, LucideIcon::KeyRound),
+                downloads_item,
+                nav_item(ActiveSection::Settings, LucideIcon::Settings),
+            ]))
     }
 }
 
@@ -245,29 +243,27 @@ impl Render for VsdApp {
                                 .child(self.active_section.title()),
                         ),
                 )
-                .child(
-                    h_flex()
-                        .gap_2()
-                        .items_center()
-                        .when(self.active_downloads_count > 0, |el| {
-                            el.child(
-                                Badge::new().count(self.active_downloads_count).child(
-                                    Button::new("titlebar-downloads-jump")
-                                        .ghost()
-                                        .xsmall()
-                                        .icon(Icon::new(LucideIcon::Download))
-                                        .label(format!(
-                                            "{}/s",
-                                            ByteSize(self.total_speed_bps.max(0.0) as usize)
-                                        ))
-                                        .on_click(cx.listener(|this, _, _, cx| {
-                                            this.active_section = ActiveSection::Downloads;
-                                            cx.notify();
-                                        })),
-                                ),
-                            )
-                        }),
-                ),
+                .child(h_flex().gap_2().items_center().when(
+                    self.active_downloads_count > 0,
+                    |el| {
+                        el.child(
+                            Badge::new().count(self.active_downloads_count).child(
+                                Button::new("titlebar-downloads-jump")
+                                    .ghost()
+                                    .xsmall()
+                                    .icon(Icon::new(LucideIcon::Download))
+                                    .label(format!(
+                                        "{}/s",
+                                        format_bytes(self.total_speed_bps.max(0.0) as usize)
+                                    ))
+                                    .on_click(cx.listener(|this, _, _, cx| {
+                                        this.active_section = ActiveSection::Downloads;
+                                        cx.notify();
+                                    })),
+                            ),
+                        )
+                    },
+                )),
         );
 
         let main_view = match self.active_section {
@@ -280,7 +276,12 @@ impl Render for VsdApp {
 
         let page_id = SharedString::from(format!("active-page-{:?}", self.active_section));
         let animated_content = page_enter(
-            div().size_full().flex().flex_col().min_h_0().child(main_view),
+            div()
+                .size_full()
+                .flex()
+                .flex_col()
+                .min_h_0()
+                .child(main_view),
             page_id,
             cx,
         );

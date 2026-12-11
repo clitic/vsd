@@ -51,7 +51,7 @@ use crate::{
         SettingsGlobal,
         motion::card_enter,
         views::{
-            DownloadQueuedEvent, SaveToLicenseEvent, extra_options_collapsible, field_label,
+            DownloadQueuedEvent, SaveToLicenseEvent, collapsible_section, field_label,
             headers_field, input_paste_button, page_header, paste_clipboard_into_input,
             sync_default_cookies_input,
         },
@@ -177,16 +177,24 @@ impl SaveView {
                 }
             },
         );
-        let sub_headers = cx.subscribe_in(&headers_input, window, |_this, _, event: &InputEvent, _window, cx| {
-            if matches!(event, InputEvent::Change) {
-                cx.notify();
-            }
-        });
-        let sub_keys = cx.subscribe_in(&manual_keys_input, window, |_this, _, event: &InputEvent, _window, cx| {
-            if matches!(event, InputEvent::Change) {
-                cx.notify();
-            }
-        });
+        let sub_headers = cx.subscribe_in(
+            &headers_input,
+            window,
+            |_this, _, event: &InputEvent, _window, cx| {
+                if matches!(event, InputEvent::Change) {
+                    cx.notify();
+                }
+            },
+        );
+        let sub_keys = cx.subscribe_in(
+            &manual_keys_input,
+            window,
+            |_this, _, event: &InputEvent, _window, cx| {
+                if matches!(event, InputEvent::Change) {
+                    cx.notify();
+                }
+            },
+        );
         let sub_settings = cx.observe_global::<SettingsGlobal>(|_, cx| {
             cx.notify();
         });
@@ -908,7 +916,8 @@ impl SaveView {
             ))
             .into_any_element();
 
-        let options_section = extra_options_collapsible(
+        let options_section = collapsible_section(
+            "Extra Options",
             "save-options-toggle",
             "save-options-collapsible",
             self.options_open,

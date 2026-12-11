@@ -70,12 +70,8 @@ impl SettingsView {
             .or_else(|| initial.resolved_ffmpeg())
             .map(|p| p.display().to_string())
             .unwrap_or_default();
-        let ffmpeg_path_input = Self::ffmpeg_text_input(
-            window,
-            cx,
-            initial_ffmpeg,
-            &mut subscriptions,
-        );
+        let ffmpeg_path_input =
+            Self::ffmpeg_text_input(window, cx, initial_ffmpeg, &mut subscriptions);
 
         let proxy_input = Self::optional_text_input(
             window,
@@ -240,8 +236,10 @@ impl SettingsView {
                 .placeholder(placeholder)
                 .default_value(initial)
         });
-        let sub = cx.subscribe_in(&input, window, move |_, input, event: &InputEvent, window, cx| {
-            match event {
+        let sub = cx.subscribe_in(
+            &input,
+            window,
+            move |_, input, event: &InputEvent, window, cx| match event {
                 InputEvent::Change => {
                     let trimmed = input.read(cx).value().trim().to_string();
                     let next = if trimmed.is_empty() {
@@ -260,8 +258,8 @@ impl SettingsView {
                     }
                 }
                 _ => {}
-            }
-        });
+            },
+        );
         subscriptions.push(sub);
         input
     }
@@ -277,8 +275,10 @@ impl SettingsView {
                 .placeholder("Auto-detected from PATH, or enter executable path")
                 .default_value(initial)
         });
-        let sub = cx.subscribe_in(&input, window, move |_, input, event: &InputEvent, window, cx| {
-            match event {
+        let sub = cx.subscribe_in(
+            &input,
+            window,
+            move |_, input, event: &InputEvent, window, cx| match event {
                 InputEvent::Change => {
                     let trimmed = input.read(cx).value().trim().to_string();
                     let auto_detected = vsd::find_ffmpeg()
@@ -303,8 +303,8 @@ impl SettingsView {
                     }
                 }
                 _ => {}
-            }
-        });
+            },
+        );
         subscriptions.push(sub);
         input
     }
@@ -328,8 +328,10 @@ impl SettingsView {
                 .max(max)
                 .step(1.0)
         });
-        let sub = cx.subscribe_in(&input, window, move |_, input, event: &InputEvent, window, cx| {
-            match event {
+        let sub = cx.subscribe_in(
+            &input,
+            window,
+            move |_, input, event: &InputEvent, window, cx| match event {
                 InputEvent::Change => {
                     if let Ok(parsed) = input.read(cx).value().trim().parse::<f64>() {
                         let clamped = parsed.round().clamp(min, max) as u8;
@@ -339,15 +341,19 @@ impl SettingsView {
                 InputEvent::Blur => {
                     let fallback = initial as f64;
                     let raw = input.read(cx).value().trim().to_string();
-                    let clamped = raw.parse::<f64>().unwrap_or(fallback).round().clamp(min, max) as u8;
+                    let clamped = raw
+                        .parse::<f64>()
+                        .unwrap_or(fallback)
+                        .round()
+                        .clamp(min, max) as u8;
                     if raw != clamped.to_string() {
                         input.update(cx, |inp, cx| inp.set_value(clamped.to_string(), window, cx));
                     }
                     let _ = update_and_save_settings(cx, |s| on_change(s, clamped));
                 }
                 _ => {}
-            }
-        });
+            },
+        );
         subscriptions.push(sub);
         input
     }
@@ -418,13 +424,25 @@ impl SettingsView {
             inp.set_value(defaults.max_concurrent_downloads.to_string(), window, cx);
         });
         self.widevine_device_input.update(cx, |inp, cx| {
-            inp.set_value(path_to_string(defaults.widevine_device.as_ref()), window, cx);
+            inp.set_value(
+                path_to_string(defaults.widevine_device.as_ref()),
+                window,
+                cx,
+            );
         });
         self.playready_device_input.update(cx, |inp, cx| {
-            inp.set_value(path_to_string(defaults.playready_device.as_ref()), window, cx);
+            inp.set_value(
+                path_to_string(defaults.playready_device.as_ref()),
+                window,
+                cx,
+            );
         });
         self.default_cookies_input.update(cx, |inp, cx| {
-            inp.set_value(path_to_string(defaults.defaults.cookies_file.as_ref()), window, cx);
+            inp.set_value(
+                path_to_string(defaults.defaults.cookies_file.as_ref()),
+                window,
+                cx,
+            );
         });
         self.default_headers_input.update(cx, |inp, cx| {
             inp.set_value(format_headers_lines(&defaults.defaults.headers), window, cx);
@@ -708,7 +726,12 @@ fn render_browse_control(
         .gap_2()
         .w(px(400.))
         .items_center()
-        .child(div().flex_1().min_w_0().child(Input::new(input).cleanable(true).small()))
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .child(Input::new(input).cleanable(true).small()),
+        )
         .child(
             Button::new(SharedString::from(format!("browse-{id}")))
                 .outline()

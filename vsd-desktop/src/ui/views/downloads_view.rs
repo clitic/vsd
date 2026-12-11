@@ -1,15 +1,15 @@
-use std::{collections::BTreeSet, path::PathBuf, sync::Arc};
+use std::{collections::BTreeSet, sync::Arc};
 
 use gpui_kit::{
-    AnyElement, App, Context, InteractiveElement as _, IntoElement, ParentElement, Render,
-    SharedString, StatefulInteractiveElement as _, Styled, Window,
+    AnyElement, App, Context, Hsla, InteractiveElement as _, IntoElement, ParentElement, Render,
+    SharedString, Styled, Window,
     assets::IconName as LucideIcon,
     component::{
-        ActiveTheme as _, Disableable as _, Icon, Sizable as _, StyledExt as _,
+        ActiveTheme as _, Disableable as _, Icon, Sizable as _, Size, StyledExt as _,
         WindowExt as _,
         alert::Alert,
-        button::{Button, ButtonVariant, ButtonVariants as _},
-        collapsible::Collapsible,
+        button::{Button, ButtonVariants as _},
+        dialog::DialogFooter,
         empty::{Empty, EmptyDescription, EmptyHeader, EmptyMedia, EmptyMediaVariant, EmptyTitle},
         group_box::{GroupBox, GroupBoxVariants as _},
         h_flex,
@@ -24,15 +24,16 @@ use gpui_kit::{
     prelude::FluentBuilder as _,
     px,
 };
-use vsd::progress::{ByteSize, Eta};
+use vsd::{playlist::MediaType, progress::Eta};
 
 use crate::{
     logic::downloader::{
         DownloadJobSnapshot, DownloadManager, DownloadStatus, StreamDownloadStatus,
+        StreamProgressSnapshot,
     },
     ui::{
-        motion::{card_enter, pulsing_dot},
-        views::{field_label, page_header},
+        motion::card_enter,
+        views::{collapsible_section, format_bytes, page_header},
     },
 };
 
@@ -40,18 +41,14 @@ use crate::{
 enum DownloadFilter {
     All,
     Active,
-    Paused,
-    Completed,
-    Failed,
+    Finished,
 }
 
 impl DownloadFilter {
     fn from_ix(ix: usize) -> Self {
         match ix {
             1 => Self::Active,
-            2 => Self::Paused,
-            3 => Self::Completed,
-            4 => Self::Failed,
+            2 => Self::Finished,
             _ => Self::All,
         }
     }
@@ -59,10 +56,26 @@ impl DownloadFilter {
     fn matches(&self, status: DownloadStatus) -> bool {
         match self {
             Self::All => true,
-            Self::Active => status.is_active(),
-            Self::Paused => matches!(status, DownloadStatus::Paused | DownloadStatus::Pausing),
-            Self::Completed => matches!(status, DownloadStatus::Completed),
-            Self::Failed => matches!(status, DownloadStatus::Failed | DownloadStatus::Cancelled),
+            Self::Active => matches!(
+                status,
+                DownloadStatus::Queued
+                    | DownloadStatus::Downloading
+                    | DownloadStatus::Pausing
+                    | DownloadStatus::Paused
+                    | DownloadStatus::Muxing
+            ),
+            Self::Finished => matches!(
+                status,
+                DownloadStatus::Completed | DownloadStatus::Failed | DownloadStatus::Cancelled
+            ),
+        }
+    }
+
+    fn empty_title(&self) -> &'static str {
+        match self {
+            Self::All => "No downloads yet",
+            Self::Active => "No active downloads",
+            Self::Finished => "No finished downloads",
         }
     }
 }
@@ -97,55 +110,128 @@ impl DownloadsView {
         cx.notify();
     }
 
-    fn confirm_remove_job(
-        &self,
-        job_id: u64,
-        title: String,
-        delete_temp: bool,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let manager = self.download_manager.clone();
-        let (dialog_title, desc, ok_text) = if delete_temp {
-            (
-                "Delete Temporary Files",
-                format!(
-                    "Remove '{title}' from Downloads and permanently delete its temporary/unmuxed segment directory?"
-                ),
-                "Delete Files",
+    fn open_job_target(&self, job_id: u64, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(job) = self.snapshots.iter().find(|j| j.id == job_id) else {
+            return;
+        };
+
+        let muxed_file = job
+            .mux_plan
+            .will_mux()
+            .then(|| {
+                job.output_path
+                    .as_ref()
+                    .or_else(|| job.mux_plan.output_path())
+            })
+            .flatten();
+
+        if job.status == DownloadStatus::Completed
+            && let Some(file_path) = muxed_file.filter(|p| p.is_file())
+        {
+            cx.open_with_system(file_path);
+            return;
+        }
+
+        let dir_target = if job.temp_dir.is_dir() {
+            Some(job.temp_dir.clone())
+        } else if let Some(parent) = muxed_file.and_then(|p| p.parent()).filter(|p| p.is_dir()) {
+            Some(parent.to_path_buf())
+        } else if job.request.download_dir.is_dir() {
+            Some(job.request.download_dir.clone())
+        } else {
+            None
+        };
+
+        if let Some(dir) = dir_target {
+            cx.open_with_system(&dir);
+        } else {
+            window.push_notification(
+                Notification::warning("Downloaded file or directory was not found on disk."),
+                cx,
+            );
+        }
+    }
+
+    fn confirm_remove_job(&self, job_id: u64, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(job) = self.snapshots.iter().find(|j| j.id == job_id) else {
+            return;
+        };
+
+        let title = job.title.clone();
+        let has_disk_files = job.temp_dir.exists()
+            || job.mux_plan.output_path().is_some_and(|p| p.exists())
+            || job.output_path.as_ref().is_some_and(|p| p.exists());
+        let can_delete_disk = has_disk_files || job.status.is_active();
+        let is_muxed = job.mux_plan.will_mux();
+
+        let description = if !can_delete_disk {
+            format!(
+                "Remove '{title}' from the Downloads list? No downloaded files or directory remain on disk."
+            )
+        } else if is_muxed {
+            format!(
+                "Remove '{title}' from the Downloads list only, or also permanently delete the downloaded file and any temporary directory?"
             )
         } else {
-            (
-                "Remove Download",
-                format!(
-                    "Remove '{title}' from the Downloads list? Existing files on disk will be kept so partial downloads are not lost."
-                ),
-                "Remove",
+            format!(
+                "Remove '{title}' from the Downloads list only, or also permanently delete the download directory and all related files?"
             )
         };
 
+        let manager = self.download_manager.clone();
         window.open_alert_dialog(cx, move |alert, _, _| {
-            let manager = manager.clone();
-            let title_for_toast = title.clone();
+            let manager_list = manager.clone();
+            let manager_files = manager.clone();
+            let title_list = title.clone();
+            let title_files = title.clone();
+
             alert
-                .title(dialog_title)
-                .description(desc.clone())
-                .width(px(460.))
-                .confirm()
-                .ok_text(ok_text)
-                .ok_variant(ButtonVariant::Danger)
-                .on_ok(move |_, window, cx| {
-                    manager.remove_job(job_id, delete_temp);
-                    window.push_notification(
-                        Notification::info(if delete_temp {
-                            format!("Deleted files and removed '{title_for_toast}'.")
-                        } else {
-                            format!("Removed '{title_for_toast}'.")
-                        }),
-                        cx,
-                    );
-                    true
-                })
+                .title(format!("Remove \"{title}\"?"))
+                .description(description.clone())
+                .width(px(520.))
+                .on_ok(|_, _, _| false)
+                .footer(
+                    DialogFooter::new()
+                        .child(
+                            Button::new("dl-del-cancel")
+                                .outline()
+                                .label("Cancel")
+                                .on_click(|_, window, cx| {
+                                    window.close_dialog(cx);
+                                }),
+                        )
+                        .child(
+                            Button::new("dl-del-list-only")
+                                .outline()
+                                .label("Remove from List")
+                                .on_click(move |_, window, cx| {
+                                    manager_list.remove_job(job_id, false);
+                                    window.close_dialog(cx);
+                                    window.push_notification(
+                                        Notification::info(format!(
+                                            "Removed '{title_list}' from list."
+                                        )),
+                                        cx,
+                                    );
+                                }),
+                        )
+                        .child(
+                            Button::new("dl-del-all-files")
+                                .primary()
+                                .label("Delete Directory & Files")
+                                .disabled(!can_delete_disk)
+                                .on_click(move |_, window, cx| {
+                                    manager_files.remove_job(job_id, true);
+                                    window.close_dialog(cx);
+                                    window.push_notification(
+                                        Notification::info(format!(
+                                            "Deleted '{title_files}' and all related files."
+                                        )),
+                                        cx,
+                                    );
+                                }),
+                        ),
+                )
         });
     }
 
@@ -162,277 +248,539 @@ impl DownloadsView {
         }
     }
 
-    fn status_tag(status: DownloadStatus) -> Tag {
+    fn status_tag(status: DownloadStatus) -> Option<Tag> {
         match status {
-            DownloadStatus::Queued => Tag::secondary(),
-            DownloadStatus::Downloading => Tag::primary(),
-            DownloadStatus::Muxing => Tag::info(),
-            DownloadStatus::Pausing | DownloadStatus::Paused => Tag::warning(),
-            DownloadStatus::Completed => Tag::success(),
-            DownloadStatus::Failed | DownloadStatus::Cancelled => Tag::danger(),
+            DownloadStatus::Queued => Some(Tag::secondary()),
+            DownloadStatus::Downloading
+            | DownloadStatus::Muxing
+            | DownloadStatus::Pausing
+            | DownloadStatus::Paused
+            | DownloadStatus::Completed => None,
+            DownloadStatus::Failed | DownloadStatus::Cancelled => Some(Tag::danger()),
         }
     }
 
-    fn stream_status_tag(status: StreamDownloadStatus) -> (&'static str, Tag) {
+    fn progress_color(status: DownloadStatus, cx: &App) -> Hsla {
         match status {
-            StreamDownloadStatus::Pending => ("Pending", Tag::secondary()),
-            StreamDownloadStatus::Downloading => ("Downloading", Tag::primary()),
-            StreamDownloadStatus::Paused => ("Paused", Tag::warning()),
-            StreamDownloadStatus::Completed => ("Done", Tag::success()),
-            StreamDownloadStatus::Failed => ("Failed", Tag::danger()),
+            DownloadStatus::Muxing => cx.theme().info,
+            DownloadStatus::Paused | DownloadStatus::Pausing => cx.theme().warning,
+            DownloadStatus::Completed => cx.theme().success,
+            DownloadStatus::Failed | DownloadStatus::Cancelled => cx.theme().danger,
+            DownloadStatus::Queued | DownloadStatus::Downloading => cx.theme().primary,
         }
     }
 
-    fn render_summary_bar(&self, cx: &mut Context<Self>) -> AnyElement {
-        let active_count = self.snapshots.iter().filter(|j| j.status.is_active()).count();
-        let paused_count = self
-            .snapshots
-            .iter()
-            .filter(|j| matches!(j.status, DownloadStatus::Paused | DownloadStatus::Pausing))
-            .count();
-        let completed_count = self
-            .snapshots
-            .iter()
-            .filter(|j| matches!(j.status, DownloadStatus::Completed))
-            .count();
-        let failed_count = self
-            .snapshots
-            .iter()
-            .filter(|j| matches!(j.status, DownloadStatus::Failed | DownloadStatus::Cancelled))
-            .count();
-        let total_speed: f64 = self
-            .snapshots
-            .iter()
-            .filter(|j| j.status == DownloadStatus::Downloading)
-            .map(|j| j.speed_bps)
-            .sum();
-        let total_downloaded: usize = self.snapshots.iter().map(|j| j.downloaded_bytes).sum();
-
-        let has_active = active_count > 0;
-        let has_resumable = self.snapshots.iter().any(|j| j.status.is_resumable());
-        let has_finished = completed_count + failed_count > 0;
-
-        v_flex()
-            .gap_3()
-            .child(
-                h_flex()
-                    .gap_3()
-                    .items_center()
-                    .justify_between()
-                    .flex_wrap()
-                    .child(
-                        TabBar::new("downloads-filter-tabs")
-                            .segmented()
-                            .small()
-                            .selected_index(self.filter_ix)
-                            .on_click(cx.listener(|this, ix: &usize, _, cx| {
-                                this.filter_ix = (*ix).min(4);
-                                cx.notify();
-                            }))
-                            .child(Tab::new().label(format!("All ({})", self.snapshots.len())))
-                            .child(Tab::new().label(format!("Active ({active_count})")))
-                            .child(Tab::new().label(format!("Paused ({paused_count})")))
-                            .child(Tab::new().label(format!("Completed ({completed_count})")))
-                            .child(Tab::new().label(format!("Failed ({failed_count})"))),
-                    )
-                    .child(
-                        h_flex()
-                            .gap_2()
-                            .items_center()
-                            .child(
-                                Button::new("dl-pause-all")
-                                    .outline()
-                                    .small()
-                                    .icon(Icon::new(LucideIcon::Pause))
-                                    .label("Pause All")
-                                    .disabled(!has_active)
-                                    .on_click(cx.listener(|this, _, _, _| {
-                                        this.download_manager.pause_all();
-                                    })),
-                            )
-                            .child(
-                                Button::new("dl-resume-all")
-                                    .outline()
-                                    .small()
-                                    .icon(Icon::new(LucideIcon::Play))
-                                    .label("Resume All")
-                                    .disabled(!has_resumable)
-                                    .on_click(cx.listener(|this, _, _, _| {
-                                        this.download_manager.resume_all();
-                                    })),
-                            )
-                            .child(
-                                Button::new("dl-clear-finished")
-                                    .ghost()
-                                    .small()
-                                    .icon(Icon::new(LucideIcon::Trash))
-                                    .label("Clear Finished")
-                                    .disabled(!has_finished)
-                                    .on_click(cx.listener(|this, _, _, _| {
-                                        this.download_manager.clear_finished();
-                                    })),
-                            ),
-                    ),
-            )
-            .when(!self.snapshots.is_empty(), |el| {
-                el.child(
-                    h_flex()
-                        .gap_4()
-                        .flex_wrap()
-                        .px_4()
-                        .py_3()
-                        .rounded(cx.theme().radius)
-                        .bg(cx.theme().group_box)
-                        .child(Self::stat_chip("Total Jobs", self.snapshots.len().to_string(), cx))
-                        .child(Self::stat_chip("Active", active_count.to_string(), cx))
-                        .child(Self::stat_chip(
-                            "Aggregate Speed",
-                            if active_count > 0 {
-                                format!("{}/s", ByteSize(total_speed.max(0.0) as usize))
-                            } else {
-                                "0 B/s".to_string()
-                            },
-                            cx,
-                        ))
-                        .child(Self::stat_chip(
-                            "Total Downloaded",
-                            ByteSize(total_downloaded).to_string(),
-                            cx,
-                        )),
-                )
-            })
-            .into_any_element()
+    fn media_type_icon(media_type: &MediaType) -> LucideIcon {
+        match media_type {
+            MediaType::Video => LucideIcon::Film,
+            MediaType::Audio => LucideIcon::AudioLines,
+            MediaType::Subtitles => LucideIcon::Captions,
+            MediaType::Undefined => LucideIcon::File,
+        }
     }
 
-    fn stat_chip(label: &str, value: String, cx: &App) -> AnyElement {
-        v_flex()
-            .gap_0p5()
-            .child(
-                div()
-                    .text_xs()
-                    .text_color(cx.theme().muted_foreground)
-                    .child(label.to_string()),
-            )
-            .child(div().text_sm().font_semibold().child(value))
-            .into_any_element()
-    }
-
-    fn render_job_card(
-        &self,
-        job: &DownloadJobSnapshot,
-        window: &mut Window,
-        cx: &mut Context<Self>,
+    fn stat_item(
+        icon: LucideIcon,
+        text: impl Into<SharedString>,
+        icon_color: Hsla,
+        text_color: Hsla,
     ) -> AnyElement {
-        let id = job.id;
-        let expanded = self.expanded_jobs.contains(&id);
-        let chev = if expanded {
-            LucideIcon::ChevronDown
-        } else {
-            LucideIcon::ChevronRight
-        };
+        let text: SharedString = text.into();
+        h_flex()
+            .flex_shrink_0()
+            .gap_1()
+            .items_center()
+            .child(Icon::new(icon).xsmall().text_color(icon_color))
+            .child(div().text_xs().text_color(text_color).child(text))
+            .into_any_element()
+    }
 
-        let progress_color = match job.status {
-            DownloadStatus::Paused | DownloadStatus::Pausing => cx.theme().warning,
-            DownloadStatus::Completed => cx.theme().success,
-            DownloadStatus::Failed | DownloadStatus::Cancelled => cx.theme().danger,
-            _ => cx.theme().primary,
-        };
-
-        let is_muxing = matches!(job.status, DownloadStatus::Muxing);
-        let reveal_target: PathBuf = job
-            .output_path
-            .clone()
-            .unwrap_or_else(|| job.temp_dir.clone());
-        let reveal_copy = reveal_target.clone();
-        let can_delete_files = !job.status.is_active() && job.temp_dir.exists();
-        let remove_title = job.title.clone();
-        let delete_title = job.title.clone();
-
-        let bytes_label = if job.estimated_bytes > 0 {
-            format!(
-                "{} / {}",
-                ByteSize(job.downloaded_bytes),
-                ByteSize(job.estimated_bytes)
-            )
-        } else {
-            ByteSize(job.downloaded_bytes).to_string()
-        };
-
-        let speed_label = if matches!(job.status, DownloadStatus::Downloading) {
-            format!("{}/s", ByteSize(job.speed_bps.max(0.0) as usize))
-        } else {
-            "--".to_string()
-        };
-
-        let eta_label = if matches!(job.status, DownloadStatus::Downloading) && job.eta_seconds > 0 {
-            Eta(job.eta_seconds).to_string()
-        } else {
-            "--".to_string()
-        };
-
-        let dot_color = match job.status {
-            DownloadStatus::Downloading | DownloadStatus::Muxing => cx.theme().success,
-            DownloadStatus::Paused | DownloadStatus::Pausing => cx.theme().warning,
-            DownloadStatus::Completed => cx.theme().success,
-            DownloadStatus::Failed | DownloadStatus::Cancelled => cx.theme().danger,
-            DownloadStatus::Queued => cx.theme().muted_foreground,
-        };
-
-        let stream_rows: Vec<AnyElement> = job
-            .streams
+    fn focused_stream(job: &DownloadJobSnapshot) -> Option<(usize, &StreamProgressSnapshot)> {
+        let total = job.streams.len();
+        if total == 0 {
+            return None;
+        }
+        job.streams
             .iter()
             .enumerate()
-            .map(|(ix, st)| {
-                let (st_label, st_tag) = Self::stream_status_tag(st.status);
-                v_flex()
-                    .gap_1()
-                    .px_3()
-                    .py_2()
-                    .rounded(cx.theme().radius)
-                    .bg(cx.theme().background)
-                    .border_1()
-                    .border_color(cx.theme().border)
+            .find(|(_, s)| s.status == StreamDownloadStatus::Downloading)
+            .or_else(|| {
+                job.streams.iter().enumerate().find(|(_, s)| {
+                    matches!(
+                        s.status,
+                        StreamDownloadStatus::Failed | StreamDownloadStatus::Paused
+                    )
+                })
+            })
+            .or_else(|| {
+                job.streams
+                    .iter()
+                    .enumerate()
+                    .find(|(_, s)| s.status == StreamDownloadStatus::Pending)
+            })
+            .or_else(|| Some((total - 1, &job.streams[total - 1])))
+    }
+
+    fn stream_status_tag(status: StreamDownloadStatus) -> Option<(&'static str, Tag)> {
+        match status {
+            StreamDownloadStatus::Pending
+            | StreamDownloadStatus::Downloading
+            | StreamDownloadStatus::Paused
+            | StreamDownloadStatus::Completed => None,
+            StreamDownloadStatus::Failed => Some(("Failed", Tag::danger())),
+        }
+    }
+
+    fn stream_progress_color(status: StreamDownloadStatus, cx: &App) -> Hsla {
+        match status {
+            StreamDownloadStatus::Paused => cx.theme().warning,
+            StreamDownloadStatus::Completed => cx.theme().success,
+            StreamDownloadStatus::Failed => cx.theme().danger,
+            StreamDownloadStatus::Pending | StreamDownloadStatus::Downloading => cx.theme().primary,
+        }
+    }
+
+    fn render_toolbar(&self, cx: &mut Context<Self>) -> AnyElement {
+        let active_count = self
+            .snapshots
+            .iter()
+            .filter(|j| DownloadFilter::Active.matches(j.status))
+            .count();
+        let finished_count = self
+            .snapshots
+            .iter()
+            .filter(|j| DownloadFilter::Finished.matches(j.status))
+            .count();
+
+        let has_active = self.snapshots.iter().any(|j| j.status.is_active());
+        let has_resumable = self.snapshots.iter().any(|j| j.status.is_resumable());
+        let has_finished = self.snapshots.iter().any(|j| {
+            matches!(
+                j.status,
+                DownloadStatus::Completed | DownloadStatus::Cancelled
+            )
+        });
+
+        h_flex()
+            .w_full()
+            .min_w_0()
+            .gap_3()
+            .items_center()
+            .justify_between()
+            .flex_wrap()
+            .child(
+                TabBar::new("downloads-filter-tabs")
+                    .segmented()
+                    .small()
+                    .selected_index(self.filter_ix.min(2))
+                    .on_click(cx.listener(|this, ix: &usize, _, cx| {
+                        this.filter_ix = (*ix).min(2);
+                        cx.notify();
+                    }))
+                    .child(Tab::new().label(format!("All ({})", self.snapshots.len())))
+                    .child(Tab::new().label(format!("Active ({active_count})")))
+                    .child(Tab::new().label(format!("Finished ({finished_count})"))),
+            )
+            .child(
+                h_flex()
+                    .gap_2()
+                    .items_center()
+                    .child(
+                        Button::new("dl-pause-all")
+                            .outline()
+                            .small()
+                            .icon(Icon::new(LucideIcon::Pause))
+                            .label("Pause All")
+                            .disabled(!has_active)
+                            .on_click(cx.listener(|this, _, _, _| {
+                                this.download_manager.pause_all();
+                            })),
+                    )
+                    .child(
+                        Button::new("dl-resume-all")
+                            .outline()
+                            .small()
+                            .icon(Icon::new(LucideIcon::Play))
+                            .label("Resume All")
+                            .disabled(!has_resumable)
+                            .on_click(cx.listener(|this, _, _, _| {
+                                this.download_manager.resume_all();
+                            })),
+                    )
+                    .child(
+                        Button::new("dl-clear-finished")
+                            .ghost()
+                            .small()
+                            .icon(Icon::new(LucideIcon::Trash))
+                            .label("Clear Finished")
+                            .disabled(!has_finished)
+                            .on_click(cx.listener(|this, _, _, _| {
+                                this.download_manager.clear_finished();
+                            })),
+                    ),
+            )
+            .into_any_element()
+    }
+
+    fn render_progress_stack(job: &DownloadJobSnapshot, cx: &App) -> AnyElement {
+        let id = job.id;
+        let is_muxing = matches!(job.status, DownloadStatus::Muxing);
+        let overall_color = Self::progress_color(job.status, cx);
+        let muted = cx.theme().muted_foreground;
+        let fg = cx.theme().foreground;
+
+        let overall_icon = match job.status {
+            DownloadStatus::Completed => LucideIcon::CircleCheck,
+            DownloadStatus::Muxing => LucideIcon::Clapperboard,
+            DownloadStatus::Paused | DownloadStatus::Pausing => LucideIcon::Pause,
+            DownloadStatus::Failed | DownloadStatus::Cancelled => LucideIcon::CircleAlert,
+            DownloadStatus::Queued | DownloadStatus::Downloading => LucideIcon::Download,
+        };
+        let overall_right = if is_muxing {
+            "Muxing".to_string()
+        } else {
+            format!("{:.1}%", job.overall_percent)
+        };
+
+        let overall_row = v_flex()
+            .w_full()
+            .min_w_0()
+            .gap_1()
+            .child(
+                h_flex()
+                    .w_full()
+                    .min_w_0()
+                    .justify_between()
+                    .items_center()
+                    .gap_2()
                     .child(
                         h_flex()
+                            .min_w_0()
+                            .gap_1p5()
+                            .items_center()
+                            .child(Icon::new(overall_icon).xsmall().text_color(muted))
+                            .child(
+                                div()
+                                    .text_xs()
+                                    .font_medium()
+                                    .text_color(fg)
+                                    .child("Overall"),
+                            ),
+                    )
+                    .child(
+                        div()
+                            .flex_shrink_0()
+                            .text_xs()
+                            .font_medium()
+                            .text_color(fg.opacity(0.9))
+                            .child(overall_right),
+                    ),
+            )
+            .child(
+                Progress::new(SharedString::from(format!("job-overall-prog-{id}")))
+                    .value(job.overall_percent)
+                    .loading(is_muxing)
+                    .color(overall_color)
+                    .accessibility_label("Overall download progress")
+                    .small(),
+            );
+
+        let stream_sub_bar = if matches!(
+            job.status,
+            DownloadStatus::Muxing | DownloadStatus::Completed
+        ) {
+            None
+        } else {
+            Self::focused_stream(job).map(|(stream_ix, st)| {
+                let total_streams = job.streams.len();
+                let all_streams_done = total_streams > 1
+                    && job
+                        .streams
+                        .iter()
+                        .all(|s| s.status == StreamDownloadStatus::Completed);
+
+                let (sub_icon, sub_label, sub_parts, sub_pct, sub_percent, sub_color) =
+                    if all_streams_done {
+                        (
+                            LucideIcon::ListChecks,
+                            format!("{total_streams} / {total_streams} streams downloaded"),
+                            None,
+                            "100.0%".to_string(),
+                            100.0f32,
+                            cx.theme().success,
+                        )
+                    } else {
+                        let label = if total_streams > 1 {
+                            format!(
+                                "Stream {}/{total_streams} \u{00b7} {}",
+                                stream_ix + 1,
+                                st.label
+                            )
+                        } else {
+                            st.label.clone()
+                        };
+                        let parts = (st.total_parts > 0)
+                            .then(|| format!("{}/{}", st.downloaded_parts, st.total_parts));
+                        (
+                            Self::media_type_icon(&st.media_type),
+                            label,
+                            parts,
+                            format!("{:.1}%", st.percent),
+                            st.percent,
+                            Self::stream_progress_color(st.status, cx),
+                        )
+                    };
+
+                v_flex()
+                    .w_full()
+                    .min_w_0()
+                    .gap_1()
+                    .child(
+                        h_flex()
+                            .w_full()
+                            .min_w_0()
                             .justify_between()
                             .items_center()
                             .gap_2()
                             .child(
                                 h_flex()
-                                    .gap_2()
+                                    .flex_1()
+                                    .min_w_0()
+                                    .gap_1p5()
                                     .items_center()
-                                    .child(st_tag.small().child(st_label))
-                                    .child(div().text_xs().font_medium().child(st.label.clone())),
+                                    .child(Icon::new(sub_icon).xsmall().text_color(muted))
+                                    .child(
+                                        div()
+                                            .flex_1()
+                                            .min_w_0()
+                                            .overflow_hidden()
+                                            .whitespace_nowrap()
+                                            .text_ellipsis()
+                                            .text_xs()
+                                            .text_color(muted)
+                                            .child(sub_label),
+                                    ),
                             )
                             .child(
-                                div()
-                                    .text_xs()
-                                    .text_color(cx.theme().muted_foreground)
-                                    .child(format!(
-                                        "{:.1}%  |  {}/{} parts  |  {}",
-                                        st.percent,
-                                        st.downloaded_parts,
-                                        st.total_parts,
-                                        ByteSize(st.downloaded_bytes)
-                                    )),
+                                h_flex()
+                                    .flex_shrink_0()
+                                    .gap_3()
+                                    .items_center()
+                                    .when_some(sub_parts, |el, parts| {
+                                        el.child(Self::stat_item(
+                                            LucideIcon::Layers,
+                                            parts,
+                                            muted,
+                                            muted,
+                                        ))
+                                    })
+                                    .child(
+                                        div()
+                                            .text_xs()
+                                            .font_medium()
+                                            .text_color(fg.opacity(0.85))
+                                            .child(sub_pct),
+                                    ),
                             ),
                     )
                     .child(
-                        Progress::new(SharedString::from(format!("stream-prog-{id}-{ix}")))
-                            .value(st.percent)
-                            .with_size(gpui_kit::component::Size::XSmall),
+                        Progress::new(SharedString::from(format!("job-stream-subprog-{id}")))
+                            .value(sub_percent)
+                            .color(sub_color)
+                            .accessibility_label("Per-stream download progress")
+                            .with_size(Size::XSmall),
+                    )
+            })
+        };
+
+        v_flex()
+            .w_full()
+            .min_w_0()
+            .gap_2()
+            .child(overall_row)
+            .children(stream_sub_bar)
+            .into_any_element()
+    }
+
+    fn render_job_stats(job: &DownloadJobSnapshot, cx: &App) -> AnyElement {
+        let muted = cx.theme().muted_foreground;
+        let text_color = cx.theme().foreground.opacity(0.88);
+        let mut items = Vec::new();
+
+        let size_text = if job.estimated_bytes > 0 && job.status != DownloadStatus::Completed {
+            format!(
+                "{} / {}",
+                format_bytes(job.downloaded_bytes),
+                format_bytes(job.estimated_bytes)
+            )
+        } else {
+            format_bytes(job.downloaded_bytes)
+        };
+        items.push(Self::stat_item(
+            LucideIcon::HardDrive,
+            size_text,
+            muted,
+            text_color,
+        ));
+
+        let show_live_transfer_stats = matches!(
+            job.status,
+            DownloadStatus::Queued | DownloadStatus::Downloading | DownloadStatus::Pausing
+        );
+        if show_live_transfer_stats {
+            let speed_bps = if job.status == DownloadStatus::Downloading {
+                job.speed_bps.max(0.0) as usize
+            } else {
+                0
+            };
+            items.push(Self::stat_item(
+                LucideIcon::Gauge,
+                format!("{}/s", format_bytes(speed_bps)),
+                muted,
+                text_color,
+            ));
+        }
+
+        items.push(Self::stat_item(
+            LucideIcon::Clock,
+            Self::format_elapsed(job.elapsed_secs),
+            muted,
+            text_color,
+        ));
+
+        if show_live_transfer_stats {
+            let eta_secs = if job.status == DownloadStatus::Downloading {
+                job.eta_seconds
+            } else {
+                0
+            };
+            items.push(Self::stat_item(
+                LucideIcon::Hourglass,
+                format!("ETA {}", Eta(eta_secs)),
+                muted,
+                text_color,
+            ));
+        }
+
+        h_flex()
+            .w_full()
+            .min_w_0()
+            .flex_wrap()
+            .gap_x_4()
+            .gap_y_1()
+            .items_center()
+            .children(items)
+            .into_any_element()
+    }
+
+    fn render_stream_rows(job: &DownloadJobSnapshot, cx: &App) -> Vec<AnyElement> {
+        let muted = cx.theme().muted_foreground;
+        let fg = cx.theme().foreground;
+        job.streams
+            .iter()
+            .enumerate()
+            .map(|(ix, st)| {
+                let st_tag = Self::stream_status_tag(st.status);
+                let media_icon = Self::media_type_icon(&st.media_type);
+
+                let row_stats = [
+                    Self::stat_item(
+                        LucideIcon::HardDrive,
+                        format_bytes(st.downloaded_bytes),
+                        muted,
+                        muted,
+                    ),
+                    Self::stat_item(
+                        LucideIcon::Layers,
+                        format!("{}/{}", st.downloaded_parts, st.total_parts),
+                        muted,
+                        muted,
+                    ),
+                ];
+
+                h_flex()
+                    .w_full()
+                    .min_w_0()
+                    .justify_between()
+                    .items_center()
+                    .gap_2()
+                    .px_3()
+                    .py_2()
+                    .when(ix > 0, |el| el.border_t_1().border_color(cx.theme().border))
+                    .child(
+                        h_flex()
+                            .flex_1()
+                            .min_w_0()
+                            .gap_2()
+                            .items_center()
+                            .when_some(st_tag, |el, (st_label, tag)| {
+                                el.child(div().flex_shrink_0().child(tag.small().child(st_label)))
+                            })
+                            .child(Icon::new(media_icon).xsmall().text_color(muted))
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .min_w_0()
+                                    .overflow_hidden()
+                                    .whitespace_nowrap()
+                                    .text_ellipsis()
+                                    .text_xs()
+                                    .font_medium()
+                                    .text_color(fg)
+                                    .child(st.label.clone()),
+                            ),
+                    )
+                    .child(
+                        h_flex()
+                            .flex_shrink_0()
+                            .gap_3()
+                            .items_center()
+                            .children(row_stats)
+                            .child(
+                                div()
+                                    .text_xs()
+                                    .font_medium()
+                                    .text_color(fg.opacity(0.85))
+                                    .child(format!("{:.1}%", st.percent)),
+                            ),
                     )
                     .into_any_element()
             })
-            .collect();
+            .collect()
+    }
+
+    fn render_job_card(&self, job: &DownloadJobSnapshot, cx: &mut Context<Self>) -> AnyElement {
+        let id = job.id;
+        let expanded = self.expanded_jobs.contains(&id);
+
+        let is_muxed_ready = job.mux_plan.will_mux() && job.status == DownloadStatus::Completed;
+        let (open_icon, open_tooltip, open_a11y) = if is_muxed_ready {
+            (
+                LucideIcon::ExternalLink,
+                "Open file",
+                "Open downloaded file",
+            )
+        } else {
+            (
+                LucideIcon::FolderOpen,
+                "Open folder",
+                "Open download folder",
+            )
+        };
+        let stream_rows = Self::render_stream_rows(job, cx);
 
         let card = GroupBox::new()
+            .id(SharedString::from(format!("job-card-{id}")))
             .fill()
             .child(
                 v_flex()
+                    .w_full()
+                    .min_w_0()
                     .gap_3()
                     .child(
                         h_flex()
+                            .w_full()
+                            .min_w_0()
                             .justify_between()
                             .items_start()
                             .gap_3()
@@ -440,29 +788,39 @@ impl DownloadsView {
                                 v_flex()
                                     .flex_1()
                                     .min_w_0()
-                                    .gap_1()
+                                    .gap_0p5()
                                     .child(
                                         h_flex()
+                                            .w_full()
+                                            .min_w_0()
                                             .gap_2()
                                             .items_center()
-                                            .flex_wrap()
-                                            .child(pulsing_dot(
-                                                SharedString::from(format!("job-dot-{id}")),
-                                                dot_color,
-                                                job.status.is_active(),
-                                                window,
-                                                cx,
-                                            ))
                                             .child(
                                                 div()
-                                                    .text_base()
+                                                    .min_w_0()
+                                                    .overflow_hidden()
+                                                    .whitespace_nowrap()
+                                                    .text_ellipsis()
+                                                    .text_sm()
                                                     .font_semibold()
+                                                    .text_color(cx.theme().foreground)
                                                     .child(job.title.clone()),
                                             )
-                                            .child(Self::status_tag(job.status).small().child(job.status.label())),
+                                            .when_some(Self::status_tag(job.status), |el, tag| {
+                                                el.child(
+                                                    div().flex_shrink_0().child(
+                                                        tag.small().child(job.status.label()),
+                                                    ),
+                                                )
+                                            }),
                                     )
                                     .child(
                                         div()
+                                            .w_full()
+                                            .min_w_0()
+                                            .overflow_hidden()
+                                            .whitespace_nowrap()
+                                            .text_ellipsis()
                                             .text_xs()
                                             .text_color(cx.theme().muted_foreground)
                                             .child(job.source_url.clone()),
@@ -470,176 +828,147 @@ impl DownloadsView {
                             )
                             .child(
                                 h_flex()
-                                    .gap_2()
+                                    .flex_shrink_0()
+                                    .gap_1()
                                     .items_center()
-                                    .when(matches!(job.status, DownloadStatus::Downloading | DownloadStatus::Queued), |el| {
-                                        el.child(
-                                            Button::new(SharedString::from(format!("job-pause-{id}")))
-                                                .outline()
+                                    .when(
+                                        matches!(
+                                            job.status,
+                                            DownloadStatus::Downloading | DownloadStatus::Queued
+                                        ),
+                                        |el| {
+                                            el.child(
+                                                Button::new(SharedString::from(format!(
+                                                    "job-pause-{id}"
+                                                )))
+                                                .ghost()
                                                 .small()
                                                 .icon(Icon::new(LucideIcon::Pause))
-                                                .label("Pause")
+                                                .tooltip("Pause download")
+                                                .accessibility_label("Pause download")
                                                 .on_click(cx.listener(move |this, _, _, _| {
                                                     this.download_manager.pause_job(id);
                                                 })),
-                                        )
-                                    })
+                                            )
+                                        },
+                                    )
                                     .when(job.status.is_resumable(), |el| {
                                         el.child(
-                                            Button::new(SharedString::from(format!("job-resume-{id}")))
-                                                .primary()
-                                                .small()
-                                                .icon(Icon::new(LucideIcon::Play))
-                                                .label("Resume")
-                                                .on_click(cx.listener(move |this, _, window, cx| {
-                                                    if let Err(e) = this.download_manager.resume_job(id) {
-                                                        window.push_notification(
-                                                            Notification::error(e),
-                                                            cx,
-                                                        );
-                                                    }
-                                                })),
+                                            Button::new(SharedString::from(format!(
+                                                "job-resume-{id}"
+                                            )))
+                                            .ghost()
+                                            .small()
+                                            .icon(Icon::new(LucideIcon::Play))
+                                            .tooltip("Resume download")
+                                            .accessibility_label("Resume download")
+                                            .on_click(cx.listener(move |this, _, window, cx| {
+                                                if let Err(e) = this.download_manager.resume_job(id)
+                                                {
+                                                    window.push_notification(
+                                                        Notification::error(e),
+                                                        cx,
+                                                    );
+                                                }
+                                            })),
                                         )
                                     })
                                     .child(
-                                        Button::new(SharedString::from(format!("job-reveal-{id}")))
+                                        Button::new(SharedString::from(format!("job-open-{id}")))
                                             .ghost()
                                             .small()
-                                            .icon(Icon::new(LucideIcon::FolderOpen))
-                                            .tooltip("Reveal in file manager")
-                                            .accessibility_label("Reveal output in file manager")
-                                            .on_click(move |_, _, cx| {
-                                                let target = if reveal_copy.exists() {
-                                                    reveal_copy.clone()
-                                                } else if let Some(parent) = reveal_copy.parent() {
-                                                    parent.to_path_buf()
-                                                } else {
-                                                    reveal_copy.clone()
-                                                };
-                                                cx.reveal_path(&target);
-                                            }),
+                                            .icon(Icon::new(open_icon))
+                                            .tooltip(open_tooltip)
+                                            .accessibility_label(open_a11y)
+                                            .on_click(cx.listener(move |this, _, window, cx| {
+                                                this.open_job_target(id, window, cx);
+                                            })),
                                     )
-                                    .when(can_delete_files, |el| {
-                                        el.child(
-                                            Button::new(SharedString::from(format!("job-del-files-{id}")))
-                                                .ghost()
-                                                .small()
-                                                .icon(Icon::new(LucideIcon::Trash))
-                                                .tooltip("Remove and delete temp folder")
-                                                .accessibility_label("Delete temporary files")
-                                                .on_click(cx.listener(move |this, _, window, cx| {
-                                                    this.confirm_remove_job(
-                                                        id,
-                                                        delete_title.clone(),
-                                                        true,
-                                                        window,
-                                                        cx,
-                                                    );
-                                                })),
-                                        )
-                                    })
                                     .child(
                                         Button::new(SharedString::from(format!("job-remove-{id}")))
                                             .ghost()
                                             .small()
-                                            .icon(Icon::new(LucideIcon::Close))
-                                            .tooltip("Remove from list")
-                                            .accessibility_label("Remove download from list")
+                                            .icon(Icon::new(LucideIcon::Trash))
+                                            .tooltip("Delete or remove")
+                                            .accessibility_label("Delete or remove download")
                                             .on_click(cx.listener(move |this, _, window, cx| {
-                                                this.confirm_remove_job(
-                                                    id,
-                                                    remove_title.clone(),
-                                                    false,
-                                                    window,
-                                                    cx,
-                                                );
+                                                this.confirm_remove_job(id, window, cx);
                                             })),
                                     ),
                             ),
                     )
-                    .child(
-                        Progress::new(SharedString::from(format!("job-prog-{id}")))
-                            .value(job.overall_percent)
-                            .loading(is_muxing)
-                            .color(progress_color)
-                            .small(),
-                    )
-                    .child(
-                        h_flex()
-                            .gap_4()
-                            .flex_wrap()
-                            .child(Self::stat_chip("Progress", format!("{:.1}%", job.overall_percent), cx))
-                            .child(Self::stat_chip("Size", bytes_label, cx))
-                            .child(Self::stat_chip("Speed", speed_label, cx))
-                            .child(Self::stat_chip("ETA", eta_label, cx))
-                            .child(Self::stat_chip(
-                                "Parts",
-                                format!("{} / {}", job.parts_done, job.parts_total),
-                                cx,
-                            ))
-                            .child(Self::stat_chip("Elapsed", Self::format_elapsed(job.elapsed_secs), cx)),
-                    )
-                    .child(
-                        v_flex()
-                            .gap_0p5()
-                            .when_some(job.output_path.as_ref(), |el, out| {
-                                el.child(
-                                    div()
-                                        .text_xs()
-                                        .text_color(cx.theme().muted_foreground)
-                                        .child(format!("Muxed output: {}", out.display())),
-                                )
-                            })
-                            .child(
-                                div()
-                                    .text_xs()
-                                    .text_color(cx.theme().muted_foreground)
-                                    .child(format!("Temp / unmuxed folder: {}", job.temp_dir.display())),
-                            ),
-                    )
+                    .child(Self::render_progress_stack(job, cx))
+                    .child(Self::render_job_stats(job, cx))
                     .when_some(job.error.as_ref(), |el, err| {
                         el.child(
-                            Alert::error(
-                                SharedString::from(format!("job-err-{id}")),
-                                err.clone(),
-                            )
-                            .with_size(gpui_kit::component::Size::Small),
+                            Alert::error(SharedString::from(format!("job-err-{id}")), err.clone())
+                                .with_size(Size::Small),
                         )
                     })
                     .when(!stream_rows.is_empty(), |el| {
-                        el.child(
-                            Collapsible::new()
-                                .open(expanded)
-                                .motion_id(SharedString::from(format!("job-streams-col-{id}")))
-                                .child(
-                                    h_flex()
-                                        .id(SharedString::from(format!("job-streams-toggle-{id}")))
-                                        .gap_1p5()
-                                        .items_center()
-                                        .cursor_pointer()
-                                        .on_click(cx.listener(move |this, _, _, cx| {
-                                            this.toggle_expand(id, cx);
-                                        }))
-                                        .child(Icon::new(chev).small())
-                                        .child(
-                                            div()
-                                                .text_xs()
-                                                .font_medium()
-                                                .text_color(cx.theme().muted_foreground)
-                                                .child(format!("Streams ({})", job.streams.len())),
-                                        ),
-                                )
-                                .content(v_flex().gap_2().pt_2().children(stream_rows)),
-                        )
+                        let stream_count = stream_rows.len();
+                        let list_box = v_flex()
+                            .w_full()
+                            .min_w_0()
+                            .pt_3()
+                            .child(
+                                v_flex()
+                                    .w_full()
+                                    .min_w_0()
+                                    .overflow_hidden()
+                                    .rounded(cx.theme().radius)
+                                    .border_1()
+                                    .border_color(cx.theme().border)
+                                    .bg(cx.theme().background)
+                                    .children(stream_rows),
+                            )
+                            .into_any_element();
+
+                        el.child(collapsible_section(
+                            format!("Streams ({stream_count})"),
+                            SharedString::from(format!("job-streams-toggle-{id}")),
+                            SharedString::from(format!("job-streams-col-{id}")),
+                            expanded,
+                            cx.listener(move |this, _, _, cx| {
+                                this.toggle_expand(id, cx);
+                            }),
+                            list_box,
+                            cx,
+                        ))
                     }),
             );
 
         card_enter(card, SharedString::from(format!("dl-card-{id}")), cx)
     }
+
+    fn render_empty_card(filter: DownloadFilter) -> AnyElement {
+        let description = if filter == DownloadFilter::All {
+            "Load a playlist in Save Streams or capture a link in Capture to start downloading."
+        } else {
+            "Switch filters above to view downloads in other states."
+        };
+
+        GroupBox::new()
+            .id("downloads-empty-card")
+            .fill()
+            .child(
+                Empty::new().py_10().header(
+                    EmptyHeader::new()
+                        .media(
+                            EmptyMedia::new()
+                                .with_variant(EmptyMediaVariant::Icon)
+                                .child(Icon::new(LucideIcon::Download)),
+                        )
+                        .title(EmptyTitle::new().child(filter.empty_title()))
+                        .description(EmptyDescription::new().child(description)),
+                ),
+            )
+            .into_any_element()
+    }
 }
 
 impl Render for DownloadsView {
-    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let filter = DownloadFilter::from_ix(self.filter_ix);
         let filtered: Vec<&DownloadJobSnapshot> = self
             .snapshots
@@ -648,53 +977,62 @@ impl Render for DownloadsView {
             .collect();
 
         let body = if self.snapshots.is_empty() {
-            Empty::new()
-                .py_12()
-                .header(
-                    EmptyHeader::new()
-                        .media(
-                            EmptyMedia::new()
-                                .with_variant(EmptyMediaVariant::Icon)
-                                .child(Icon::new(LucideIcon::Download)),
-                        )
-                        .title(EmptyTitle::new().child("No downloads yet"))
-                        .description(
-                            EmptyDescription::new()
-                                .child("Load a playlist in Save or Capture a stream to start downloading."),
-                        ),
-                )
+            div()
+                .w_full()
+                .flex_1()
+                .min_h_0()
+                .px_6()
+                .pb_6()
+                .child(Self::render_empty_card(DownloadFilter::All))
                 .into_any_element()
         } else if filtered.is_empty() {
-            v_flex()
-                .py_8()
-                .items_center()
-                .child(field_label("No downloads match the selected filter.", cx))
+            div()
+                .w_full()
+                .flex_1()
+                .min_h_0()
+                .px_6()
+                .pb_6()
+                .child(Self::render_empty_card(filter))
                 .into_any_element()
         } else {
             let cards: Vec<AnyElement> = filtered
                 .into_iter()
-                .map(|job| self.render_job_card(job, window, cx))
+                .map(|job| self.render_job_card(job, cx))
                 .collect();
-            v_flex().gap_4().children(cards).into_any_element()
+            v_flex()
+                .id("downloads-list-scroll")
+                .w_full()
+                .flex_1()
+                .min_h_0()
+                .overflow_y_scrollbar()
+                .px_6()
+                .pb_6()
+                .gap_4()
+                .children(cards)
+                .into_any_element()
         };
 
-        let scroll = v_flex()
-            .id("downloads-view-scroll")
+        v_flex()
             .size_full()
             .flex_1()
             .min_h_0()
-            .overflow_y_scrollbar()
-            .p_6()
-            .gap_5()
-            .child(page_header(
-                "Downloads",
-                "Monitor live progress, speed, ETA, and per-stream stats. Pause, resume, or reveal completed files.",
-                None,
-                cx,
-            ))
-            .child(self.render_summary_bar(cx))
-            .child(body);
-
-        v_flex().size_full().flex_1().min_h_0().child(scroll)
+            .child(
+                v_flex()
+                    .flex_shrink_0()
+                    .px_6()
+                    .pt_6()
+                    .pb_5()
+                    .gap_5()
+                    .child(page_header(
+                        "Downloads",
+                        "Track active transfers, pause or resume jobs, and inspect per-stream progress.",
+                        None,
+                        cx,
+                    ))
+                    .when(!self.snapshots.is_empty(), |el| {
+                        el.child(self.render_toolbar(cx))
+                    }),
+            )
+            .child(body)
     }
 }

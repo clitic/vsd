@@ -63,17 +63,25 @@ impl CaptureView {
     ) -> Self {
         let settings = cx.global::<SettingsGlobal>().0.clone();
 
-        let url_input = cx.new(|cx| {
-            InputState::new(window, cx).placeholder("https://example.com/watch")
-        });
+        let url_input =
+            cx.new(|cx| InputState::new(window, cx).placeholder("https://example.com/watch"));
 
-        let sub_url = cx.subscribe_in(&url_input, window, |this, _, event: &InputEvent, window, cx| {
-            if matches!(event, InputEvent::PressEnter { .. }) && !this.capturing {
-                this.start_capture(window, cx);
-            }
-        });
+        let sub_url = cx.subscribe_in(
+            &url_input,
+            window,
+            |this, _, event: &InputEvent, window, cx| {
+                if matches!(event, InputEvent::PressEnter { .. }) && !this.capturing {
+                    this.start_capture(window, cx);
+                }
+            },
+        );
         let sub_settings = cx.observe_global::<SettingsGlobal>(|this, cx| {
-            let current_default = cx.global::<SettingsGlobal>().0.defaults.cookies_file.clone();
+            let current_default = cx
+                .global::<SettingsGlobal>()
+                .0
+                .defaults
+                .cookies_file
+                .clone();
             if this.cookies.sync_default(current_default) {
                 cx.notify();
             }
@@ -372,7 +380,9 @@ impl CaptureView {
                                     .gap_1p5()
                                     .flex_wrap()
                                     .child(Tag::secondary().small().child(req.method.clone()))
-                                    .child(Tag::secondary().small().child(req.resource_type.clone()))
+                                    .child(
+                                        Tag::secondary().small().child(req.resource_type.clone()),
+                                    )
                                     .child(
                                         Tag::secondary()
                                             .small()
@@ -422,9 +432,13 @@ impl CaptureView {
                                     .icon(Icon::new(LucideIcon::Copy))
                                     .accessibility_label("Copy request as cURL command")
                                     .on_click(move |_, window, cx| {
-                                        cx.write_to_clipboard(ClipboardItem::new_string(curl_copy.clone()));
+                                        cx.write_to_clipboard(ClipboardItem::new_string(
+                                            curl_copy.clone(),
+                                        ));
                                         window.push_notification(
-                                            Notification::success("Copied request as cURL command."),
+                                            Notification::success(
+                                                "Copied request as cURL command.",
+                                            ),
                                             cx,
                                         );
                                     }),

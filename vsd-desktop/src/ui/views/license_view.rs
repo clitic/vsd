@@ -31,7 +31,7 @@ use crate::{
         SettingsGlobal,
         motion::card_enter,
         views::{
-            extra_options_collapsible, field_label, headers_field, input_paste_button, page_header,
+            collapsible_section, field_label, headers_field, input_paste_button, page_header,
             paste_clipboard_into_input,
         },
     },
@@ -109,16 +109,24 @@ impl LicenseView {
                 .default_value(format_headers_lines(&settings.defaults.headers))
         });
 
-        let sub_input = cx.subscribe_in(&input_source, window, |this, _, event: &InputEvent, window, cx| {
-            if matches!(event, InputEvent::PressEnter { .. }) && !this.requesting {
-                this.submit_license_request(window, cx);
-            }
-        });
-        let sub_headers = cx.subscribe_in(&headers_input, window, |_this, _, event: &InputEvent, _window, cx| {
-            if matches!(event, InputEvent::Change) {
-                cx.notify();
-            }
-        });
+        let sub_input = cx.subscribe_in(
+            &input_source,
+            window,
+            |this, _, event: &InputEvent, window, cx| {
+                if matches!(event, InputEvent::PressEnter { .. }) && !this.requesting {
+                    this.submit_license_request(window, cx);
+                }
+            },
+        );
+        let sub_headers = cx.subscribe_in(
+            &headers_input,
+            window,
+            |_this, _, event: &InputEvent, _window, cx| {
+                if matches!(event, InputEvent::Change) {
+                    cx.notify();
+                }
+            },
+        );
 
         Self {
             download_manager,
@@ -277,14 +285,22 @@ impl LicenseView {
             } else {
                 Some(PathBuf::from(wv_dev))
             },
-            widevine_url: if wv_url.is_empty() { None } else { Some(wv_url) },
+            widevine_url: if wv_url.is_empty() {
+                None
+            } else {
+                Some(wv_url)
+            },
             skip_widevine: !self.enable_widevine,
             playready_device: if pr_dev.is_empty() {
                 None
             } else {
                 Some(PathBuf::from(pr_dev))
             },
-            playready_url: if pr_url.is_empty() { None } else { Some(pr_url) },
+            playready_url: if pr_url.is_empty() {
+                None
+            } else {
+                Some(pr_url)
+            },
             skip_playready: !self.enable_playready,
             known_pssh_base64: Vec::new(),
         };
@@ -322,36 +338,47 @@ impl LicenseView {
 
     fn render_drm_provider_card(&self, system: DrmSystem, cx: &mut Context<Self>) -> AnyElement {
         let is_wv = system == DrmSystem::Widevine;
-        let (card_id, title, switch_id, paste_id, browse_id, url_label, device_label, file_prompt, enabled, url_input, device_input) =
-            if is_wv {
-                (
-                    "lic-wv-card",
-                    "Widevine",
-                    "lic-enable-wv",
-                    "paste-license-wv-url-btn",
-                    "lic-browse-wvd",
-                    "Widevine License URL",
-                    "Widevine Device (.wvd)",
-                    "Select Widevine .wvd device",
-                    self.enable_widevine,
-                    &self.wv_url_input,
-                    &self.wv_device_input,
-                )
-            } else {
-                (
-                    "lic-pr-card",
-                    "PlayReady",
-                    "lic-enable-pr",
-                    "paste-license-pr-url-btn",
-                    "lic-browse-prd",
-                    "PlayReady License URL",
-                    "PlayReady Device (.prd)",
-                    "Select PlayReady .prd device",
-                    self.enable_playready,
-                    &self.pr_url_input,
-                    &self.pr_device_input,
-                )
-            };
+        let (
+            card_id,
+            title,
+            switch_id,
+            paste_id,
+            browse_id,
+            url_label,
+            device_label,
+            file_prompt,
+            enabled,
+            url_input,
+            device_input,
+        ) = if is_wv {
+            (
+                "lic-wv-card",
+                "Widevine",
+                "lic-enable-wv",
+                "paste-license-wv-url-btn",
+                "lic-browse-wvd",
+                "Widevine License URL",
+                "Widevine Device (.wvd)",
+                "Select Widevine .wvd device",
+                self.enable_widevine,
+                &self.wv_url_input,
+                &self.wv_device_input,
+            )
+        } else {
+            (
+                "lic-pr-card",
+                "PlayReady",
+                "lic-enable-pr",
+                "paste-license-pr-url-btn",
+                "lic-browse-prd",
+                "PlayReady License URL",
+                "PlayReady Device (.prd)",
+                "Select PlayReady .prd device",
+                self.enable_playready,
+                &self.pr_url_input,
+                &self.pr_device_input,
+            )
+        };
         let url_target = url_input.clone();
         let paste_btn = input_paste_button(
             paste_id,
@@ -475,7 +502,8 @@ impl LicenseView {
             ))
             .into_any_element();
 
-        let options_section = extra_options_collapsible(
+        let options_section = collapsible_section(
+            "Extra Options",
             "lic-options-toggle",
             "lic-options-collapsible",
             self.options_open,
@@ -487,62 +515,59 @@ impl LicenseView {
             cx,
         );
 
-        let source_card = GroupBox::new()
-            .id("lic-source-card")
-            .fill()
-            .child(
-                v_flex()
-                    .w_full()
-                    .min_w_0()
-                    .gap_3()
-                    .child(
-                        h_flex()
-                            .gap_2()
-                            .items_center()
-                            .child(
-                                div().flex_1().min_w_0().child(
-                                    Input::new(&self.input_source)
-                                        .suffix(source_paste_btn),
-                                ),
-                            )
-                            .child(
-                                Button::new("lic-browse-input")
-                                    .outline()
-                                    .icon(Icon::new(LucideIcon::FolderOpen))
-                                    .label("Browse\u{2026}")
-                                    .on_click(cx.listener(move |_, _, window, cx| {
-                                        LicenseView::browse_path_into(
-                                            input_source.clone(),
-                                            "Select init.mp4 or playlist file",
-                                            window,
-                                            cx,
-                                        );
-                                    })),
-                            )
-                            .child(
-                                Button::new("lic-submit-btn")
-                                    .primary()
-                                    .icon(Icon::new(LucideIcon::KeyRound))
-                                    .label(if self.requesting {
-                                        "Requesting Keys"
-                                    } else {
-                                        "Request Keys"
-                                    })
-                                    .loading(self.requesting)
-                                    .disabled(self.requesting || headers_error.is_some())
-                                    .on_click(cx.listener(|this, _, window, cx| {
-                                        this.submit_license_request(window, cx);
-                                    })),
-                            ),
-                    )
-                    .when_some(self.error_message.as_ref(), |el, err| {
-                        el.child(
-                            Alert::error("lic-error-alert", err.clone())
-                                .with_size(gpui_kit::component::Size::Small),
+        let source_card = GroupBox::new().id("lic-source-card").fill().child(
+            v_flex()
+                .w_full()
+                .min_w_0()
+                .gap_3()
+                .child(
+                    h_flex()
+                        .gap_2()
+                        .items_center()
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w_0()
+                                .child(Input::new(&self.input_source).suffix(source_paste_btn)),
                         )
-                    })
-                    .child(options_section),
-            );
+                        .child(
+                            Button::new("lic-browse-input")
+                                .outline()
+                                .icon(Icon::new(LucideIcon::FolderOpen))
+                                .label("Browse\u{2026}")
+                                .on_click(cx.listener(move |_, _, window, cx| {
+                                    LicenseView::browse_path_into(
+                                        input_source.clone(),
+                                        "Select init.mp4 or playlist file",
+                                        window,
+                                        cx,
+                                    );
+                                })),
+                        )
+                        .child(
+                            Button::new("lic-submit-btn")
+                                .primary()
+                                .icon(Icon::new(LucideIcon::KeyRound))
+                                .label(if self.requesting {
+                                    "Requesting Keys"
+                                } else {
+                                    "Request Keys"
+                                })
+                                .loading(self.requesting)
+                                .disabled(self.requesting || headers_error.is_some())
+                                .on_click(cx.listener(|this, _, window, cx| {
+                                    this.submit_license_request(window, cx);
+                                })),
+                        ),
+                )
+                .when_some(self.error_message.as_ref(), |el, err| {
+                    el.child(
+                        Alert::error("lic-error-alert", err.clone())
+                            .with_size(gpui_kit::component::Size::Small),
+                    )
+                })
+                .child(options_section),
+        );
 
         let drm_cards_row = h_flex()
             .w_full()
@@ -738,7 +763,11 @@ fn render_response_entry_row(
     cx: &App,
 ) -> AnyElement {
     let (id_prefix, copy_label, copy_toast) = if is_key {
-        ("copy-key", "Copy KID:KEY", "Copied KID:KEY pair to clipboard.")
+        (
+            "copy-key",
+            "Copy KID:KEY",
+            "Copied KID:KEY pair to clipboard.",
+        )
     } else {
         ("copy-pssh", "Copy PSSH", "Copied PSSH to clipboard.")
     };

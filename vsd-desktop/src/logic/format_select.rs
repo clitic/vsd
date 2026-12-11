@@ -45,42 +45,88 @@ pub struct StreamSummary {
     pub encryption: KeyMethod,
 }
 
+fn non_empty_trimmed(value: Option<&str>) -> Option<String> {
+    value
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_owned)
+}
+
+fn fmt_bandwidth_kbps(bandwidth: Option<u64>) -> Option<String> {
+    bandwidth.and_then(|b| {
+        let kbps = b / 1000;
+        (kbps > 0).then(|| format!("{kbps} kbps"))
+    })
+}
+
+fn fmt_frame_rate(frame_rate: Option<f32>) -> Option<String> {
+    frame_rate
+        .filter(|fps| *fps > 0.0)
+        .map(|fps| format!("{fps:.0} fps"))
+}
+
+fn fmt_channels(channels: Option<f32>) -> Option<String> {
+    channels.filter(|ch| *ch > 0.0).map(|ch| format!("{ch} ch"))
+}
+
+/// Formats a middot-separated stream summary for download rows and per-stream progress bars.
+pub fn format_stream_label(stream: &MediaPlaylist) -> String {
+    let resolution = stream.resolution.map(|(w, h)| format!("{w}x{h}"));
+    let language = non_empty_trimmed(stream.language.as_deref());
+    let bandwidth = fmt_bandwidth_kbps(stream.bandwidth);
+    let codec = non_empty_trimmed(stream.codecs.as_deref());
+    let fps = fmt_frame_rate(stream.frame_rate);
+    let channels = fmt_channels(stream.channels);
+
+    let mut parts: Vec<String> = Vec::with_capacity(5);
+    match stream.media_type {
+        MediaType::Video => {
+            parts.push("video".to_owned());
+            parts.extend([resolution, bandwidth, codec, fps].into_iter().flatten());
+        }
+        MediaType::Audio => {
+            parts.push("audio".to_owned());
+            parts.extend([language, bandwidth, codec, channels].into_iter().flatten());
+        }
+        MediaType::Subtitles => {
+            parts.push("subtitles".to_owned());
+            let format = codec.or_else(|| non_empty_trimmed(Some(stream.extension())));
+            parts.extend([language, bandwidth, format].into_iter().flatten());
+        }
+        MediaType::Undefined => {
+            parts.push("other".to_owned());
+            let uri = non_empty_trimmed(Some(stream.uri.as_str()));
+            parts.extend(
+                [language, resolution, bandwidth, codec, uri]
+                    .into_iter()
+                    .flatten(),
+            );
+        }
+    }
+
+    parts.join(" \u{00b7} ")
+}
+
 pub fn summarize_stream(index: usize, stream: &MediaPlaylist) -> StreamSummary {
     let primary_label = match stream.media_type {
         MediaType::Video => stream
             .resolution
             .map(|(w, h)| format!("{w}x{h}"))
             .unwrap_or_else(|| "Video".to_owned()),
-        MediaType::Audio | MediaType::Subtitles => stream
-            .language
-            .clone()
-            .unwrap_or_else(|| "und".to_owned()),
+        MediaType::Audio | MediaType::Subtitles => {
+            stream.language.clone().unwrap_or_else(|| "und".to_owned())
+        }
         MediaType::Undefined => stream.uri.clone(),
     };
 
-    let bandwidth_label = stream
-        .bandwidth
-        .and_then(|b| {
-            let kbps = b / 1000;
-            (kbps > 0).then(|| format!("{kbps} kbps"))
-        })
-        .unwrap_or_else(|| "-".to_owned());
+    let bandwidth_label = fmt_bandwidth_kbps(stream.bandwidth).unwrap_or_else(|| "-".to_owned());
 
-    let codecs_label = stream
-        .codecs
-        .clone()
-        .filter(|c| !c.trim().is_empty())
-        .unwrap_or_else(|| "-".to_owned());
+    let codecs_label =
+        non_empty_trimmed(stream.codecs.as_deref()).unwrap_or_else(|| "-".to_owned());
 
     let extra_label = match stream.media_type {
-        MediaType::Video => stream
-            .frame_rate
-            .map(|fps| format!("{fps:.0} fps"))
-            .unwrap_or_else(|| "-".to_owned()),
-        MediaType::Audio => stream
-            .channels
-            .map(|ch| format!("{ch} ch"))
-            .unwrap_or_else(|| "-".to_owned()),
+        MediaType::Video => fmt_frame_rate(stream.frame_rate).unwrap_or_else(|| "-".to_owned()),
+        MediaType::Audio => fmt_channels(stream.channels).unwrap_or_else(|| "-".to_owned()),
         MediaType::Subtitles => stream.extension().to_owned(),
         MediaType::Undefined => "-".to_owned(),
     };
