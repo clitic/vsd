@@ -16,20 +16,18 @@ impl MediaPlaylist {
     pub fn output_filename(&self) -> String {
         let detail = match self.media_type {
             MediaType::Video => self.resolution.map(|(w, h)| format!("{w}x{h}")),
-            MediaType::Audio | MediaType::Subtitles => {
-                self.language.as_deref().and_then(|raw| {
-                    let cleaned: String = raw
-                        .trim()
-                        .chars()
-                        .map(|c| match c {
-                            '/' | '\\' | ':' | '*' | '?' | '"' | '<' | '>' | '|' => '-',
-                            c if c.is_whitespace() || c.is_control() => '-',
-                            c => c,
-                        })
-                        .collect();
-                    (!cleaned.is_empty()).then_some(cleaned)
-                })
-            }
+            MediaType::Audio | MediaType::Subtitles => self.language.as_deref().and_then(|raw| {
+                let cleaned: String = raw
+                    .trim()
+                    .chars()
+                    .map(|c| match c {
+                        '/' | '\\' | ':' | '*' | '?' | '"' | '<' | '>' | '|' => '-',
+                        c if c.is_whitespace() || c.is_control() => '-',
+                        c => c,
+                    })
+                    .collect();
+                (!cleaned.is_empty()).then_some(cleaned)
+            }),
             MediaType::Undefined => None,
         };
         match detail {

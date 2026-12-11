@@ -97,10 +97,7 @@ impl MasterPlaylist {
     }
 
     /// Collects stream metadata including resolved `default_kid` and PSSH boxes.
-    pub async fn metadata(
-        &self,
-        config: &PlaylistDownloadConfig,
-    ) -> Result<Vec<StreamMetadata>> {
+    pub async fn metadata(&self, config: &PlaylistDownloadConfig) -> Result<Vec<StreamMetadata>> {
         let mut metadata = Vec::with_capacity(self.streams.len());
 
         for (i, stream) in self.streams.iter().enumerate() {
