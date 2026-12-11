@@ -277,7 +277,6 @@ impl LicenseView {
         let req = LicenseRequest {
             input: input_raw,
             headers,
-            cookies_netscape: None,
             cookies_file,
             proxy,
             widevine_device: if wv_dev.is_empty() {
@@ -302,7 +301,6 @@ impl LicenseView {
                 Some(pr_url)
             },
             skip_playready: !self.enable_playready,
-            known_pssh_base64: Vec::new(),
         };
 
         self.requesting = true;

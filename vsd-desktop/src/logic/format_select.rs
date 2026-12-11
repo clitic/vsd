@@ -1,4 +1,4 @@
-use vsd::playlist::{ClipRange, KeyMethod, MasterPlaylist, MediaPlaylist, MediaType};
+use vsd::playlist::{MediaPlaylist, MediaType};
 
 /// Selects default stream indices matching `vsd`'s `"b+s+allund"` rule:
 /// first video, first audio, first subtitles, and all undefined streams.
@@ -17,20 +17,7 @@ pub fn select_default_streams(streams: &[MediaPlaylist]) -> Vec<usize> {
     selected
 }
 
-/// Applies a clip specification (`START` or `START-END`) to a cloned playlist.
-#[allow(dead_code)]
-pub fn apply_clip_to_playlist(mp: &mut MasterPlaylist, clip_spec: &str) -> Result<(), String> {
-    let trimmed = clip_spec.trim();
-    if trimmed.is_empty() {
-        return Ok(());
-    }
-    let clip = ClipRange::new(trimmed).map_err(|e| e.to_string())?;
-    mp.clip_streams(&clip);
-    Ok(())
-}
-
 #[derive(Clone, Debug)]
-#[allow(dead_code)]
 pub struct StreamSummary {
     pub index: usize,
     pub id: String,
@@ -42,7 +29,6 @@ pub struct StreamSummary {
     pub segment_count: usize,
     pub total_duration_secs: f32,
     pub live: bool,
-    pub encryption: KeyMethod,
 }
 
 fn non_empty_trimmed(value: Option<&str>) -> Option<String> {
@@ -131,12 +117,6 @@ pub fn summarize_stream(index: usize, stream: &MediaPlaylist) -> StreamSummary {
         MediaType::Undefined => "-".to_owned(),
     };
 
-    let encryption = stream
-        .segments
-        .first()
-        .and_then(|s| s.key.as_ref().map(|k| k.method.clone()))
-        .unwrap_or_default();
-
     let total_duration_secs: f32 = stream.segments.iter().map(|s| s.duration).sum();
 
     StreamSummary {
@@ -150,7 +130,6 @@ pub fn summarize_stream(index: usize, stream: &MediaPlaylist) -> StreamSummary {
         segment_count: stream.segments.len(),
         total_duration_secs,
         live: stream.live,
-        encryption,
     }
 }
 

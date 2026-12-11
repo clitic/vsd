@@ -147,7 +147,12 @@ async fn run_capture(
         .viewport(None)
         .with_head();
 
-    if let Some(proxy) = options.proxy.as_deref().map(str::trim).filter(|p| !p.is_empty()) {
+    if let Some(proxy) = options
+        .proxy
+        .as_deref()
+        .map(str::trim)
+        .filter(|p| !p.is_empty())
+    {
         config = config.arg(("proxy-server", proxy));
     }
 

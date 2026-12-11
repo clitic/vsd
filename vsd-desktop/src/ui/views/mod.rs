@@ -8,19 +8,24 @@ pub mod settings_view;
 use std::path::PathBuf;
 
 use gpui_kit::{
-    AnyElement, App, ClickEvent, Context, Entity, IntoElement, ParentElement, SharedString, Styled,
+    AnyElement, App, ClickEvent, Context, Entity, Focusable as _, InteractiveElement as _,
+    IntoElement, MouseButton, ParentElement, SharedString, StatefulInteractiveElement as _, Styled,
     Window,
     assets::IconName as LucideIcon,
     component::{
-        ActiveTheme as _, Disableable as _, Icon, Sizable as _, StyledExt as _, WindowExt as _,
+        ActiveTheme as _, Colorize as _, Disableable as _, Icon, Sizable as _, Size,
+        StyledExt as _, ThemeStyled as _, WindowExt as _,
+        alert::Alert,
         button::{Button, ButtonVariants as _},
+        collapsible::Collapsible,
         h_flex,
-        input::{InputState, TextareaState},
+        input::{InputState, Textarea, TextareaState},
         notification::Notification,
         tag::Tag,
         v_flex,
     },
     div,
+    prelude::FluentBuilder as _,
 };
 
 use crate::logic::{
@@ -265,7 +270,7 @@ pub fn render_cookies_badge(
     )
 }
 
-/// Secondary outline `Load Cookies` button shared between Capture and License views.
+/// Secondary outline `Load Cookies` button for selecting a Netscape cookies file.
 pub fn load_cookies_button(
     id: impl Into<SharedString>,
     disabled: bool,
@@ -317,17 +322,11 @@ pub fn browse_cookies_file_into<V: 'static>(
 /// so vertically scrolled lines stay clear of the top and bottom borders while
 /// the outer border and focus ring remain unclipped.
 pub fn multiline_textarea(
-    state: &gpui_kit::Entity<TextareaState>,
+    state: &Entity<TextareaState>,
     disabled: bool,
-    window: &gpui_kit::Window,
-    cx: &gpui_kit::App,
-) -> gpui_kit::AnyElement {
-    use gpui_kit::{
-        Focusable as _, InteractiveElement as _, MouseButton,
-        component::{Colorize as _, ThemeStyled as _, input::Textarea},
-        prelude::FluentBuilder as _,
-    };
-
+    window: &Window,
+    cx: &App,
+) -> AnyElement {
     let focus_handle = state.read(cx).focus_handle(cx).clone();
     let is_focused = !disabled && focus_handle.is_focused(window);
     let theme = cx.theme();
@@ -372,37 +371,26 @@ pub fn multiline_textarea(
         .into_any_element()
 }
 
-pub fn headers_textarea(
-    state: &gpui_kit::Entity<TextareaState>,
-    disabled: bool,
-    window: &gpui_kit::Window,
-    cx: &gpui_kit::App,
-) -> gpui_kit::AnyElement {
-    multiline_textarea(state, disabled, window, cx)
-}
-
 /// Shared `HTTP Headers` label, multi-line textarea, and inline parse error alert.
 pub fn headers_field(
-    state: &gpui_kit::Entity<TextareaState>,
+    state: &Entity<TextareaState>,
     error_id: impl Into<SharedString>,
     error: Option<String>,
-    window: &gpui_kit::Window,
-    cx: &gpui_kit::App,
-) -> gpui_kit::AnyElement {
-    use gpui_kit::{component::alert::Alert, prelude::FluentBuilder as _};
-
+    window: &Window,
+    cx: &App,
+) -> AnyElement {
     let error_id: SharedString = error_id.into();
     v_flex()
         .w_full()
         .min_w_0()
         .gap_1()
         .child(field_label("HTTP Headers", cx))
-        .child(headers_textarea(state, false, window, cx))
+        .child(multiline_textarea(state, false, window, cx))
         .when_some(error, |el, err| {
             el.child(
                 div()
                     .pt_1p5()
-                    .child(Alert::error(error_id, err).with_size(gpui_kit::component::Size::Small)),
+                    .child(Alert::error(error_id, err).with_size(Size::Small)),
             )
         })
         .into_any_element()
@@ -418,11 +406,6 @@ pub fn collapsible_section(
     content: AnyElement,
     cx: &App,
 ) -> AnyElement {
-    use gpui_kit::{
-        InteractiveElement as _, StatefulInteractiveElement as _,
-        component::collapsible::Collapsible,
-    };
-
     let title: SharedString = title.into();
     let toggle_id: SharedString = toggle_id.into();
     let motion_id: SharedString = motion_id.into();

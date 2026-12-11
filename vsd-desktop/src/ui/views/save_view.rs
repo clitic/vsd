@@ -4,11 +4,11 @@ use std::{
     sync::Arc,
 };
 
-use gpui_kit::assets::IconName as LucideIcon;
 use gpui_kit::{
     AnyElement, App, AppContext as _, ClipboardItem, Context, Entity, EventEmitter, Focusable as _,
     InteractiveElement as _, IntoElement, ParentElement, Render, SharedString,
     StatefulInteractiveElement as _, Styled, Window,
+    assets::IconName as LucideIcon,
     component::{
         ActiveTheme as _, Disableable as _, Icon, Sizable as _, StyledExt as _, WindowExt as _,
         alert::Alert,
@@ -142,11 +142,8 @@ impl SaveView {
                         .unwrap_or_default(),
                 )
         });
-        let query_input = cx.new(|cx| {
-            InputState::new(window, cx)
-                .placeholder("key=value&token=abc123")
-                .default_value(settings.defaults.query.clone().unwrap_or_default())
-        });
+        let query_input =
+            cx.new(|cx| InputState::new(window, cx).placeholder("key=value&token=abc123"));
         let clip_input =
             cx.new(|cx| InputState::new(window, cx).placeholder("01:00-05:30 or 30-90"));
         let manual_keys_input = cx.new(|cx| {
@@ -215,7 +212,7 @@ impl SaveView {
             ffmpeg_available: initial_ffmpeg_available,
             query_input,
             clip_input,
-            merge: settings.defaults.merge,
+            merge: true,
             attached_headers_count: 0,
             attached_cookies_netscape: None,
             manual_keys_input,
@@ -314,7 +311,7 @@ impl SaveView {
             }
             other => {
                 let placeholder = match &other {
-                    Some(plan @ MuxPlan::NoMux { .. }) => format_download_target(
+                    Some(plan @ MuxPlan::NoMux) => format_download_target(
                         plan,
                         &download_dir.join(compute_selection_hash(&selected)),
                     ),
@@ -556,7 +553,7 @@ impl SaveView {
                         this.default_selected_indices = picked.clone();
                         this.selected_indices = picked;
                         let settings = &cx.global::<SettingsGlobal>().0;
-                        this.merge = settings.defaults.merge;
+                        this.merge = true;
                         this.last_ffmpeg_path = settings.ffmpeg_path.clone();
                         this.ffmpeg_available = settings.resolved_ffmpeg().is_some();
                         this.output_user_edited = false;
@@ -744,29 +741,23 @@ impl SaveView {
 
         let selection_hash = compute_selection_hash(&selected_streams);
         let (threads, retries) = (settings.threads.clamp(1, 16), settings.retries.clamp(1, 20));
-        let subs_codec = "copy".to_string();
-        let base_url = Self::optional_non_empty(&self.base_url_input.read(cx).value());
         let query = Self::optional_non_empty(&self.query_input.read(cx).value());
-        let clip = Self::optional_non_empty(&self.clip_input.read(cx).value());
         let (cookies_file, cookies_netscape) = self.collect_cookies(cx);
         let target = format_download_target(&mux_plan, &download_dir.join(&selection_hash));
 
         let req = DownloadJobRequest {
             source_url: self.loaded_source_input.clone(),
-            base_url,
             selected_streams,
             headers,
             cookies_netscape,
             cookies_file,
             proxy,
             query,
-            clip,
             keys,
             decrypt,
             merge: effective_merge,
             retries,
             threads,
-            subs_codec,
             download_dir,
             output_filename,
             ffmpeg_path,
@@ -1467,7 +1458,7 @@ impl SaveView {
     ) -> AnyElement {
         let download_dir = cx.global::<SettingsGlobal>().0.effective_download_dir();
         let mux_plan = self.current_mux_plan(cx);
-        let will_mux = matches!(mux_plan, Some(MuxPlan::Mux { .. }));
+        let will_mux = mux_plan.as_ref().is_some_and(MuxPlan::will_mux);
         let user_out = self.output_input.read(cx).value().to_string();
         let output_ext_error = if will_mux {
             validate_custom_output_filename(&user_out).err()
@@ -1488,13 +1479,7 @@ impl SaveView {
                 || conflict.is_some()
                 || self
                     .download_manager
-                    .check_download_conflict(
-                        selected,
-                        &MuxPlan::NoMux {
-                            reason: String::new(),
-                        },
-                        &download_dir,
-                    )
+                    .check_download_conflict(selected, &MuxPlan::NoMux, &download_dir)
                     .is_some());
         let can_start_download =
             !headers_invalid && can_download && output_ext_error.is_none() && conflict.is_none();
@@ -1502,7 +1487,7 @@ impl SaveView {
         let mode_tag: Option<AnyElement> = mux_plan.as_ref().map(|plan| {
             let label = match plan {
                 MuxPlan::Mux { container_ext, .. } => container_ext.to_ascii_uppercase(),
-                MuxPlan::NoMux { .. } => "Unmuxed".to_owned(),
+                MuxPlan::NoMux => "Unmuxed".to_owned(),
             };
             Tag::secondary().small().child(label).into_any_element()
         });

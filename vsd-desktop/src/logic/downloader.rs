@@ -106,7 +106,6 @@ pub enum DownloadStatus {
     Muxing,
     Completed,
     Failed,
-    Cancelled,
 }
 
 impl DownloadStatus {
@@ -119,7 +118,6 @@ impl DownloadStatus {
             Self::Muxing => "Muxing",
             Self::Completed => "Completed",
             Self::Failed => "Failed",
-            Self::Cancelled => "Cancelled",
         }
     }
 
@@ -146,7 +144,6 @@ pub enum StreamDownloadStatus {
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct StreamProgressSnapshot {
-    pub stream_id: String,
     pub media_type: MediaType,
     pub label: String,
     pub downloaded_parts: usize,
@@ -162,20 +159,17 @@ pub struct StreamProgressSnapshot {
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct DownloadJobRequest {
     pub source_url: String,
-    pub base_url: Option<String>,
     pub selected_streams: Vec<MediaPlaylist>,
     pub headers: Vec<(String, String)>,
     pub cookies_netscape: Option<String>,
     pub cookies_file: Option<PathBuf>,
     pub proxy: Option<String>,
     pub query: Option<String>,
-    pub clip: Option<String>,
     pub keys: HashMap<String, String>,
     pub decrypt: bool,
     pub merge: bool,
     pub retries: u8,
     pub threads: u8,
-    pub subs_codec: String,
     pub download_dir: PathBuf,
     pub output_filename: String,
     pub ffmpeg_path: Option<PathBuf>,
@@ -184,7 +178,6 @@ pub struct DownloadJobRequest {
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct DownloadJobSnapshot {
     pub id: u64,
-    pub job_hash: String,
     pub title: String,
     pub source_url: String,
     pub status: DownloadStatus,
@@ -193,8 +186,6 @@ pub struct DownloadJobSnapshot {
     pub estimated_bytes: usize,
     pub speed_bps: f64,
     pub eta_seconds: usize,
-    pub parts_done: usize,
-    pub parts_total: usize,
     pub elapsed_secs: u64,
     pub mux_plan: MuxPlan,
     pub temp_dir: PathBuf,
@@ -205,19 +196,10 @@ pub struct DownloadJobSnapshot {
 }
 
 #[derive(Clone, Debug)]
-#[allow(dead_code)]
 pub enum DownloadManagerEvent {
     JobsChanged(Vec<DownloadJobSnapshot>),
-    JobCompleted {
-        id: u64,
-        target: String,
-        output: PathBuf,
-    },
-    JobFailed {
-        id: u64,
-        title: String,
-        error: String,
-    },
+    JobCompleted { target: String },
+    JobFailed { title: String, error: String },
 }
 
 struct JobControl {
@@ -348,9 +330,7 @@ impl DownloadManager {
             .filter_map(|j| j.mux_plan.output_path().cloned())
             .collect();
         let active_nomux_temp_dir = guard.jobs.iter().any(|j| {
-            j.status.is_active()
-                && matches!(j.mux_plan, MuxPlan::NoMux { .. })
-                && j.temp_dir == temp_dir
+            j.status.is_active() && matches!(j.mux_plan, MuxPlan::NoMux) && j.temp_dir == temp_dir
         });
         let any_active_temp_dir = guard
             .jobs
@@ -358,7 +338,7 @@ impl DownloadManager {
             .any(|j| j.status.is_active() && j.temp_dir == temp_dir);
         let completed_nomux_job = guard.jobs.iter().any(|j| {
             j.status == DownloadStatus::Completed
-                && matches!(j.mux_plan, MuxPlan::NoMux { .. })
+                && matches!(j.mux_plan, MuxPlan::NoMux)
                 && j.temp_dir == temp_dir
                 && temp_dir.is_dir()
         });
@@ -426,14 +406,13 @@ impl DownloadManager {
             MuxPlan::Mux {
                 output_filename, ..
             } => output_filename.clone(),
-            MuxPlan::NoMux { .. } => format!("{job_hash} (unmuxed)"),
+            MuxPlan::NoMux => format!("{job_hash} (unmuxed)"),
         };
 
         let streams: Vec<StreamProgressSnapshot> = req
             .selected_streams
             .iter()
             .map(|s| StreamProgressSnapshot {
-                stream_id: s.id.clone(),
                 media_type: s.media_type.clone(),
                 label: format_stream_label(s),
                 downloaded_parts: 0,
@@ -447,7 +426,6 @@ impl DownloadManager {
             })
             .collect();
 
-        let parts_total = streams.iter().map(|s| s.total_parts).sum();
         let output_path = mux_plan.output_path().cloned();
 
         let (id, batch) = {
@@ -457,7 +435,6 @@ impl DownloadManager {
 
             let snapshot = DownloadJobSnapshot {
                 id,
-                job_hash,
                 title,
                 source_url: req.source_url.clone(),
                 status: DownloadStatus::Queued,
@@ -466,8 +443,6 @@ impl DownloadManager {
                 estimated_bytes: 0,
                 speed_bps: 0.0,
                 eta_seconds: 0,
-                parts_done: 0,
-                parts_total,
                 elapsed_secs: 0,
                 mux_plan,
                 temp_dir,
@@ -668,12 +643,7 @@ impl DownloadManager {
 
     pub fn clear_finished(&self) {
         let mut guard = self.store.lock().unwrap();
-        guard.jobs.retain(|j| {
-            !matches!(
-                j.status,
-                DownloadStatus::Completed | DownloadStatus::Cancelled
-            )
-        });
+        guard.jobs.retain(|j| j.status != DownloadStatus::Completed);
         guard.emit(true);
     }
 }
@@ -872,8 +842,6 @@ fn recompute_job_totals(job: &mut DownloadJobSnapshot, elapsed_secs: u64) {
         }
     }
 
-    job.parts_done = parts_done;
-    job.parts_total = parts_total;
     job.downloaded_bytes = downloaded_bytes;
     job.estimated_bytes = estimated_bytes;
     job.speed_bps = active_speed;
@@ -973,7 +941,6 @@ async fn run_download_job(
         spawn_scheduled_jobs(&tokio::runtime::Handle::current(), &store, batch);
         if !cancelled {
             let _ = events_tx.try_send(DownloadManagerEvent::JobFailed {
-                id,
                 title,
                 error: err_msg,
             });
@@ -1128,14 +1095,7 @@ async fn run_download_job(
                 guard.emit(true);
             }
 
-            if let Err(err) = run_ffmpeg_mux(
-                &ffmpeg_bin,
-                &downloaded_streams,
-                output_path,
-                &req.subs_codec,
-            )
-            .await
-            {
+            if let Err(err) = run_ffmpeg_mux(&ffmpeg_bin, &downloaded_streams, output_path).await {
                 finish_with_error(err, false);
                 return;
             }
@@ -1147,7 +1107,7 @@ async fn run_download_job(
 
             output_path.clone()
         }
-        MuxPlan::NoMux { .. } => temp_dir.clone(),
+        MuxPlan::NoMux => temp_dir.clone(),
     };
 
     let target = format_download_target(&mux_plan, &temp_dir);
@@ -1169,11 +1129,7 @@ async fn run_download_job(
         (batch, guard.events_tx.clone())
     };
     spawn_scheduled_jobs(&tokio::runtime::Handle::current(), &store, batch);
-    let _ = events_tx.try_send(DownloadManagerEvent::JobCompleted {
-        id,
-        target,
-        output: final_output,
-    });
+    let _ = events_tx.try_send(DownloadManagerEvent::JobCompleted { target });
 }
 
 fn downloads_file_path() -> PathBuf {

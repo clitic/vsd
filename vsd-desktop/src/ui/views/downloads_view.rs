@@ -64,10 +64,7 @@ impl DownloadFilter {
                     | DownloadStatus::Paused
                     | DownloadStatus::Muxing
             ),
-            Self::Finished => matches!(
-                status,
-                DownloadStatus::Completed | DownloadStatus::Failed | DownloadStatus::Cancelled
-            ),
+            Self::Finished => matches!(status, DownloadStatus::Completed | DownloadStatus::Failed),
         }
     }
 
@@ -256,7 +253,7 @@ impl DownloadsView {
             | DownloadStatus::Pausing
             | DownloadStatus::Paused
             | DownloadStatus::Completed => None,
-            DownloadStatus::Failed | DownloadStatus::Cancelled => Some(Tag::danger()),
+            DownloadStatus::Failed => Some(Tag::danger()),
         }
     }
 
@@ -265,7 +262,7 @@ impl DownloadsView {
             DownloadStatus::Muxing => cx.theme().info,
             DownloadStatus::Paused | DownloadStatus::Pausing => cx.theme().warning,
             DownloadStatus::Completed => cx.theme().success,
-            DownloadStatus::Failed | DownloadStatus::Cancelled => cx.theme().danger,
+            DownloadStatus::Failed => cx.theme().danger,
             DownloadStatus::Queued | DownloadStatus::Downloading => cx.theme().primary,
         }
     }
@@ -370,12 +367,10 @@ impl DownloadsView {
 
         let has_active = self.snapshots.iter().any(|j| j.status.is_active());
         let has_resumable = self.snapshots.iter().any(|j| j.status.is_resumable());
-        let has_finished = self.snapshots.iter().any(|j| {
-            matches!(
-                j.status,
-                DownloadStatus::Completed | DownloadStatus::Cancelled
-            )
-        });
+        let has_finished = self
+            .snapshots
+            .iter()
+            .any(|j| j.status == DownloadStatus::Completed);
         let selected_ix = self.filter_ix.min(2);
 
         let has_queue_actions = has_active || has_resumable;
@@ -468,7 +463,7 @@ impl DownloadsView {
             DownloadStatus::Completed => LucideIcon::CircleCheck,
             DownloadStatus::Muxing => LucideIcon::Clapperboard,
             DownloadStatus::Paused | DownloadStatus::Pausing => LucideIcon::Pause,
-            DownloadStatus::Failed | DownloadStatus::Cancelled => LucideIcon::CircleAlert,
+            DownloadStatus::Failed => LucideIcon::CircleAlert,
             DownloadStatus::Queued | DownloadStatus::Downloading => LucideIcon::Download,
         };
         let overall_right = if is_muxing {

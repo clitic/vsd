@@ -137,13 +137,13 @@ impl VsdApp {
                         });
                         cx.notify();
                     }
-                    DownloadManagerEvent::JobCompleted { target, .. } => {
+                    DownloadManagerEvent::JobCompleted { target } => {
                         window.push_notification(
                             Notification::success(format!("{target} download finished.")),
                             cx,
                         );
                     }
-                    DownloadManagerEvent::JobFailed { title, error, .. } => {
+                    DownloadManagerEvent::JobFailed { title, error } => {
                         window.push_notification(
                             Notification::error(format!("Download failed for '{title}': {error}")),
                             cx,

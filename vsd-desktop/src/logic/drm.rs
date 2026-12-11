@@ -57,12 +57,9 @@ impl From<&SystemId> for DrmSystem {
 }
 
 #[derive(Clone, Debug)]
-#[allow(dead_code)]
 pub struct PsshEntry {
     pub system: DrmSystem,
-    pub system_name: String,
     pub base64: String,
-    pub raw_bytes: Vec<u8>,
     pub key_ids: Vec<String>,
 }
 
@@ -92,11 +89,11 @@ pub struct EncryptionSummary {
     pub probe_errors: Vec<String>,
 }
 
-pub fn normalize_kid_hex(s: &str) -> String {
+fn normalize_kid_hex(s: &str) -> String {
     s.trim().to_ascii_lowercase().replace('-', "")
 }
 
-pub fn validate_hex_32(s: &str) -> bool {
+fn validate_hex_32(s: &str) -> bool {
     s.len() == 32 && s.chars().all(|c| c.is_ascii_hexdigit())
 }
 
@@ -227,9 +224,7 @@ pub async fn inspect_streams_encryption(
                                 let system = DrmSystem::from(&b.system_id);
                                 pssh_boxes.push(PsshEntry {
                                     system,
-                                    system_name: b.system_id.to_string(),
                                     base64: b.as_base64(),
-                                    raw_bytes: b.data,
                                     key_ids: b.key_ids,
                                 });
                             }
@@ -288,7 +283,9 @@ pub fn summarize_selected_encryption(
         }
 
         if let Some(err) = &info.probe_error {
-            summary.probe_errors.push(format!("Stream {}: {err}", ix + 1));
+            summary
+                .probe_errors
+                .push(format!("Stream {}: {err}", ix + 1));
         }
 
         if let Some(kid) = info.default_kid.as_deref().filter(|k| !k.is_empty()) {
@@ -355,7 +352,6 @@ pub fn can_start_decrypted_download(
 pub struct LicenseRequest {
     pub input: String,
     pub headers: Vec<(String, String)>,
-    pub cookies_netscape: Option<String>,
     pub cookies_file: Option<PathBuf>,
     pub proxy: Option<String>,
     pub widevine_device: Option<PathBuf>,
@@ -364,8 +360,6 @@ pub struct LicenseRequest {
     pub playready_device: Option<PathBuf>,
     pub playready_url: Option<String>,
     pub skip_playready: bool,
-    /// Optional pre-extracted PSSH boxes (base64) to avoid re-parsing a manifest.
-    pub known_pssh_base64: Vec<String>,
 }
 
 #[derive(Clone, Debug)]
@@ -382,7 +376,7 @@ pub struct LicenseResponse {
     pub warnings: Vec<String>,
 }
 
-pub fn detect_pssh_system_id(bytes: &[u8]) -> Result<SystemId, String> {
+fn detect_pssh_system_id(bytes: &[u8]) -> Result<SystemId, String> {
     if bytes.len() < 28 {
         return Err("Data too short to be a valid PSSH box.".to_owned());
     }
@@ -451,7 +445,7 @@ fn classify_license_input(raw_input: &str) -> Result<LicenseInputKind<'_>, Strin
 pub async fn request_license_keys(req: LicenseRequest) -> Result<LicenseResponse, String> {
     let client = build_http_client(
         &req.headers,
-        req.cookies_netscape.as_deref(),
+        None,
         req.cookies_file.as_deref(),
         req.proxy.as_deref(),
     )?;
@@ -459,51 +453,40 @@ pub async fn request_license_keys(req: LicenseRequest) -> Result<LicenseResponse
     let mut pssh_data: Vec<Vec<u8>> = Vec::new();
     let mut seen_raw: HashSet<Vec<u8>> = HashSet::new();
 
-    if !req.known_pssh_base64.is_empty() {
-        for b64 in &req.known_pssh_base64 {
-            let raw = base64::engine::general_purpose::STANDARD
-                .decode(b64.trim())
-                .map_err(|e| format!("Invalid PSSH base64 '{b64}': {e}"))?;
-            if seen_raw.insert(raw.clone()) {
-                pssh_data.push(raw);
+    match classify_license_input(&req.input)? {
+        LicenseInputKind::FilePath(path) => {
+            let bytes = std::fs::read(path)
+                .map_err(|e| format!("Failed to read init file '{}': {e}", path.display()))?;
+            let parsed = PsshBox::from_init(&bytes)
+                .map_err(|e| format!("Failed to parse MP4 PSSH boxes: {e}"))?;
+            for b in parsed.boxes {
+                if seen_raw.insert(b.data.clone()) {
+                    pssh_data.push(b.data);
+                }
             }
         }
-    } else {
-        match classify_license_input(&req.input)? {
-            LicenseInputKind::FilePath(path) => {
-                let bytes = std::fs::read(path)
-                    .map_err(|e| format!("Failed to read init file '{}': {e}", path.display()))?;
-                let parsed = PsshBox::from_init(&bytes)
-                    .map_err(|e| format!("Failed to parse MP4 PSSH boxes: {e}"))?;
-                for b in parsed.boxes {
-                    if seen_raw.insert(b.data.clone()) {
-                        pssh_data.push(b.data);
-                    }
-                }
-            }
-            LicenseInputKind::Url(url) => {
-                let dl = PlaylistDownloader::new(&client);
-                let mp = dl
-                    .parse(url.as_str(), false)
-                    .await
-                    .map_err(|e| format!("Failed to parse playlist: {e}"))?;
-                let metadata = mp
-                    .metadata(dl.get_config())
-                    .await
-                    .map_err(|e| format!("Failed to extract stream PSSH metadata: {e}"))?;
-                for b64 in metadata.into_iter().flat_map(|m| m.pssh) {
-                    let raw = base64::engine::general_purpose::STANDARD
-                        .decode(&b64)
-                        .map_err(|e| format!("Invalid PSSH base64 from manifest: {e}"))?;
-                    if seen_raw.insert(raw.clone()) {
-                        pssh_data.push(raw);
-                    }
-                }
-            }
-            LicenseInputKind::Base64(raw) => {
+        LicenseInputKind::Url(url) => {
+            let dl = PlaylistDownloader::new(&client);
+            let mp = dl
+                .parse(url.as_str(), false)
+                .await
+                .map_err(|e| format!("Failed to parse playlist: {e}"))?;
+            let metadata = mp
+                .metadata(dl.get_config())
+                .await
+                .map_err(|e| format!("Failed to extract stream PSSH metadata: {e}"))?;
+            for b64 in metadata.into_iter().flat_map(|m| m.pssh) {
+                let raw = base64::engine::general_purpose::STANDARD
+                    .decode(&b64)
+                    .map_err(|e| format!("Invalid PSSH base64 from manifest: {e}"))?;
                 if seen_raw.insert(raw.clone()) {
                     pssh_data.push(raw);
                 }
+            }
+        }
+        LicenseInputKind::Base64(raw) => {
+            if seen_raw.insert(raw.clone()) {
+                pssh_data.push(raw);
             }
         }
     }
@@ -567,7 +550,10 @@ pub async fn request_license_keys(req: LicenseRequest) -> Result<LicenseResponse
 
                 let response = client
                     .post(license_url.clone())
-                    .header(vsd::reqwest::header::CONTENT_TYPE, "text/xml; charset=utf-8")
+                    .header(
+                        vsd::reqwest::header::CONTENT_TYPE,
+                        "text/xml; charset=utf-8",
+                    )
                     .body(challenge)
                     .send()
                     .await

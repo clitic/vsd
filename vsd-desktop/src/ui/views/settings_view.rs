@@ -673,7 +673,12 @@ impl Render for SettingsView {
                             div()
                                 .w(px(400.))
                                 .min_w_0()
-                                .child(super::headers_textarea(&self.default_headers_input, false, window, cx)),
+                                .child(super::multiline_textarea(
+                                    &self.default_headers_input,
+                                    false,
+                                    window,
+                                    cx,
+                                )),
                         )
                         .into_any_element(),
                 ],

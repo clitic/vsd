@@ -16,13 +16,10 @@ pub enum MuxPlan {
         output_filename: String,
         output_path: PathBuf,
     },
-    NoMux {
-        reason: String,
-    },
+    NoMux,
 }
 
 impl MuxPlan {
-    #[allow(dead_code)]
     pub fn will_mux(&self) -> bool {
         matches!(self, Self::Mux { .. })
     }
@@ -30,7 +27,7 @@ impl MuxPlan {
     pub fn output_path(&self) -> Option<&PathBuf> {
         match self {
             Self::Mux { output_path, .. } => Some(output_path),
-            Self::NoMux { .. } => None,
+            Self::NoMux => None,
         }
     }
 }
@@ -46,7 +43,7 @@ pub fn format_download_target(mux_plan: &MuxPlan, temp_dir: &Path) -> String {
             .file_name()
             .map(|f| f.to_string_lossy().into_owned())
             .unwrap_or_else(|| output_filename.clone()),
-        MuxPlan::NoMux { .. } => std::path::absolute(temp_dir)
+        MuxPlan::NoMux => std::path::absolute(temp_dir)
             .unwrap_or_else(|_| temp_dir.to_path_buf())
             .display()
             .to_string(),
@@ -113,25 +110,12 @@ pub fn evaluate_mux_plan(
     download_dir: &Path,
     user_filename: &str,
 ) -> MuxPlan {
-    if selected.is_empty() {
-        return MuxPlan::NoMux {
-            reason: "No streams selected.".to_owned(),
-        };
-    }
-    if !decrypt {
-        return MuxPlan::NoMux {
-            reason: "Decryption disabled; encrypted streams will stay unmuxed.".to_owned(),
-        };
-    }
-    if !merge {
-        return MuxPlan::NoMux {
-            reason: "FFmpeg muxing disabled; streams will be saved separately.".to_owned(),
-        };
+    if selected.is_empty() || !decrypt || !merge {
+        return MuxPlan::NoMux;
     }
 
-    let default_ext = match default_container_ext(selected) {
-        Ok(ext) => ext,
-        Err(reason) => return MuxPlan::NoMux { reason },
+    let Ok(default_ext) = default_container_ext(selected) else {
+        return MuxPlan::NoMux;
     };
     let job_hash = compute_selection_hash(selected);
     let trimmed = user_filename.trim();
@@ -273,11 +257,7 @@ pub fn check_output_conflict(
     None
 }
 
-pub fn build_ffmpeg_args(
-    streams: &[Stream],
-    output: &Path,
-    subs_codec: &str,
-) -> Result<Vec<String>, String> {
+fn build_ffmpeg_args(streams: &[Stream], output: &Path) -> Result<Vec<String>, String> {
     let ordered = [
         MediaType::Video,
         MediaType::Audio,
@@ -348,16 +328,12 @@ pub fn build_ffmpeg_args(
 
     let has_sub = ordered.iter().any(|s| s.media_type == MediaType::Subtitles);
     if has_sub {
-        let codec = if subs_codec == "copy" {
-            match output.extension().and_then(|e| e.to_str()) {
-                Some("mp4" | "m4v" | "mov") => "mov_text",
-                Some("srt") => "srt",
-                Some("vtt") => "webvtt",
-                Some("ass" | "ssa") => "ass",
-                _ => "copy",
-            }
-        } else {
-            subs_codec
+        let codec = match output.extension().and_then(|e| e.to_str()) {
+            Some("mp4" | "m4v" | "mov") => "mov_text",
+            Some("srt") => "srt",
+            Some("vtt") => "webvtt",
+            Some("ass" | "ssa") => "ass",
+            _ => "copy",
         };
         args.extend_from_slice(&["-c:s".to_owned(), codec.to_owned()]);
     }
@@ -370,7 +346,6 @@ pub async fn run_ffmpeg_mux(
     ffmpeg: &Path,
     streams: &[Stream],
     output: &Path,
-    subs_codec: &str,
 ) -> Result<(), String> {
     if output.exists() {
         return Err(format!(
@@ -387,7 +362,7 @@ pub async fn run_ffmpeg_mux(
             .map_err(|e| format!("Failed to create output directory: {e}"))?;
     }
 
-    let args = build_ffmpeg_args(streams, output, subs_codec)?;
+    let args = build_ffmpeg_args(streams, output)?;
     let mut cmd = Command::new(ffmpeg);
     cmd.args(&args)
         .stdin(Stdio::null())

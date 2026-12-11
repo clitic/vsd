@@ -14,31 +14,11 @@ use vsd::{
     },
 };
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
 pub struct DefaultDownloadOptions {
-    pub format_expr: String,
     pub cookies_file: Option<PathBuf>,
     pub headers: Vec<(String, String)>,
-    pub query: Option<String>,
-    pub subs_codec: String,
-    pub decrypt: bool,
-    pub merge: bool,
-    pub resume: bool,
-}
-
-impl Default for DefaultDownloadOptions {
-    fn default() -> Self {
-        Self {
-            format_expr: "b+s+allund".to_owned(),
-            cookies_file: None,
-            headers: Vec::new(),
-            query: None,
-            subs_codec: "copy".to_owned(),
-            decrypt: true,
-            merge: true,
-            resume: true,
-        }
-    }
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -114,7 +94,7 @@ pub fn data_dir_path() -> PathBuf {
         .join("vsd-desktop")
 }
 
-pub fn settings_file_path() -> PathBuf {
+fn settings_file_path() -> PathBuf {
     data_dir_path().join("settings.json")
 }
 
@@ -178,10 +158,7 @@ pub fn merge_headers(
 ) -> Vec<(String, String)> {
     let mut merged = defaults.to_vec();
     for (key, value) in overrides {
-        if let Some(existing) = merged
-            .iter_mut()
-            .find(|(k, _)| k.eq_ignore_ascii_case(key))
-        {
+        if let Some(existing) = merged.iter_mut().find(|(k, _)| k.eq_ignore_ascii_case(key)) {
             *existing = (key.clone(), value.clone());
         } else {
             merged.push((key.clone(), value.clone()));
@@ -190,7 +167,7 @@ pub fn merge_headers(
     merged
 }
 
-pub fn parse_header_map(headers: &[(String, String)]) -> Result<HeaderMap, String> {
+fn parse_header_map(headers: &[(String, String)]) -> Result<HeaderMap, String> {
     let mut map = HeaderMap::new();
     for (k, v) in headers {
         let name: HeaderName = k
@@ -252,8 +229,8 @@ pub fn build_http_client(
     }
 
     if let Some(proxy_url) = validate_proxy_url(proxy)? {
-        let proxy = Proxy::all(&proxy_url)
-            .map_err(|e| format!("Invalid proxy URL '{proxy_url}': {e}"))?;
+        let proxy =
+            Proxy::all(&proxy_url).map_err(|e| format!("Invalid proxy URL '{proxy_url}': {e}"))?;
         builder = builder.proxy(proxy);
     }
 
