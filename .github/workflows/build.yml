@@ -32,9 +32,12 @@ jobs:
         shell: bash
         run: |
           curl -fsSL "https://github.com/protocolbuffers/protobuf/releases/download/v${{ env.PROTOC_VERSION }}/protoc-${{ env.PROTOC_VERSION }}-${{ matrix.protoc_platform }}.zip" -o protoc.zip
-          unzip -q protoc.zip -d "${{ runner.temp }}/protoc"
+          tar -xf protoc.zip -C "${{ runner.temp }}/protoc"
           echo "${{ runner.temp }}/protoc/bin" >> $GITHUB_PATH
           rm protoc.zip
+      - name: Install vsd-desktop dependencies
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y libfontconfig1-dev
       - name: Cache cargo
         uses: actions/cache@v6
         with:
