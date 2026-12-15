@@ -29,10 +29,10 @@ jobs:
         shell: bash
         run: |
           if [ "$RUNNER_OS" = "Linux" ]; then
-            sudo apt update
-            sudo apt install -y libfontconfig1-dev protobuf-compiler
+            sudo apt-get update
+            sudo apt-get install -y libfontconfig1-dev protobuf-compiler
           elif [ "$RUNNER_OS" = "Windows" ]; then
-            winget.exe install protobuf --accept-source-agreements
+            choco install protoc
           fi
       - name: Cache cargo
         uses: actions/cache@v6
