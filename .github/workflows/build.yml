@@ -28,16 +28,15 @@ jobs:
 
     steps:
       - uses: actions/checkout@v7
-      - name: Setup Protoc
+      - name: Setup dependencies
         shell: bash
         run: |
-          curl -fsSL "https://github.com/protocolbuffers/protobuf/releases/download/v${{ env.PROTOC_VERSION }}/protoc-${{ env.PROTOC_VERSION }}-${{ matrix.protoc_platform }}.zip" -o protoc.zip
-          tar -xf protoc.zip -C "${{ runner.temp }}/protoc"
-          echo "${{ runner.temp }}/protoc/bin" >> $GITHUB_PATH
-          rm protoc.zip
-      - name: Install vsd-desktop dependencies
-        if: runner.os == 'Linux'
-        run: sudo apt-get update && sudo apt-get install -y libfontconfig1-dev
+          if [ "$RUNNER_OS" = "Linux" ]; then
+            sudo apt update
+            sudo apt install -y libfontconfig1-dev protobuf-compiler
+          elif [ "$RUNNER_OS" = "Windows" ]; then
+            winget.exe install protobuf
+          fi
       - name: Cache cargo
         uses: actions/cache@v6
         with:
