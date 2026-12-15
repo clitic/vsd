@@ -19,16 +19,15 @@ jobs:
       matrix:
         include:
           - os: ubuntu-latest
-            bin: vsd
-            target: x86_64-unknown-linux-gnu
             protoc_platform: linux-x86_64
+            target: x86_64-unknown-linux-gnu
           - os: windows-latest
-            bin: vsd.exe
-            target: x86_64-pc-windows-msvc
+            ext: .exe
             protoc_platform: win64
+            target: x86_64-pc-windows-msvc
 
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@v7
       - name: Setup Protoc
         shell: bash
         run: |
@@ -37,15 +36,17 @@ jobs:
           echo "${{ runner.temp }}/protoc/bin" >> $GITHUB_PATH
           rm protoc.zip
       - name: Cache cargo
-        uses: actions/cache@v5
+        uses: actions/cache@v6
         with:
           path: |
             ~/.cargo/registry
             ~/.cargo/git
             target
           key: ${{ runner.os }}-cargo-${{ hashFiles('**/Cargo.lock') }}
-      - name: Build
+      - name: Build vsd
         run: cargo build -p vsd --release --no-default-features --features "license,native-tls"
+      - name: Build vsd-desktop
+        run: cargo build -p vsd-desktop --release
       - name: Set SHORT_SHA
         shell: bash
         run: echo "SHORT_SHA=${GITHUB_SHA::7}" >> $GITHUB_ENV
@@ -53,4 +54,6 @@ jobs:
         uses: actions/upload-artifact@v7
         with:
           name: vsd-${{ env.SHORT_SHA }}-${{ matrix.target }}
-          path: target/release/${{ matrix.bin }}
+          path: |
+            target/release/vsd${{ matrix.ext }}
+            target/release/vsd-desktop${{ matrix.ext }}
