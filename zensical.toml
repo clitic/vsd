@@ -17,8 +17,7 @@ nav = [
 ]
 
 [project.theme]
-# variant = "classic"
-# favicon = "images/favicon.png"
+favicon = "assets/vsd-desktop.svg"
 language = "en"
 features = [
     "announce.dismiss",
