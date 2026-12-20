@@ -187,12 +187,6 @@ impl VsdApp {
                             cx,
                         );
                     }
-                    DownloadManagerEvent::JobFailed { title, error } => {
-                        window.push_notification(
-                            Notification::error(format!("Download failed for '{title}': {error}")),
-                            cx,
-                        );
-                    }
                 });
                 if keep_going.is_err() {
                     break;

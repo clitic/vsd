@@ -72,7 +72,7 @@ impl AboutView {
         Self::info_row(icon, label, link, cx)
     }
 
-    fn grouped_card(title: Option<&'static str>, rows: Vec<AnyElement>, cx: &App) -> AnyElement {
+    fn grouped_card(rows: Vec<AnyElement>, cx: &App) -> AnyElement {
         let divider_color = cx.theme().border.opacity(0.35);
         let mut stack = v_flex().gap_3().w_full().min_w_0();
         for (idx, row) in rows.into_iter().enumerate() {
@@ -91,11 +91,7 @@ impl AboutView {
             }
         }
 
-        let box_el = GroupBox::new().fill();
-        match title {
-            Some(title) => box_el.title(title).child(stack).into_any_element(),
-            None => box_el.child(stack).into_any_element(),
-        }
+        GroupBox::new().fill().child(stack).into_any_element()
     }
 }
 
@@ -145,8 +141,7 @@ impl Render for AboutView {
                 .into_any_element()
         };
 
-        let overview_card = Self::grouped_card(
-            None,
+        let about_card = Self::grouped_card(
             vec![
                 overview_header,
                 Self::info_row(
@@ -161,13 +156,6 @@ impl Render for AboutView {
                     muted_value(env!("CARGO_PKG_LICENSE").into()),
                     cx,
                 ),
-            ],
-            cx,
-        );
-
-        let resources_card = Self::grouped_card(
-            Some("Resources"),
-            vec![
                 Self::link_row(
                     "about-link-repo",
                     LucideIcon::Github,
@@ -214,8 +202,7 @@ impl Render for AboutView {
                 None,
                 cx,
             ))
-            .child(overview_card)
-            .child(resources_card);
+            .child(about_card);
 
         v_flex().size_full().flex_1().min_h_0().child(content)
     }

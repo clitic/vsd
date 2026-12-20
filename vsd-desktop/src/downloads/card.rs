@@ -43,8 +43,8 @@ impl DownloadsView {
             | DownloadStatus::Muxing
             | DownloadStatus::Pausing
             | DownloadStatus::Paused
-            | DownloadStatus::Completed => None,
-            DownloadStatus::Failed => Some(Tag::danger()),
+            | DownloadStatus::Completed
+            | DownloadStatus::Failed => None,
         }
     }
 

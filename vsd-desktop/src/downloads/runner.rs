@@ -199,10 +199,10 @@ pub(super) async fn run_download_job(
 
     let mut finish_with_error = |err_msg: String, cancelled: bool| {
         job_guard.completed = true;
-        let (title, batch, events_tx) = {
+        let batch = {
             let mut guard = store.lock().unwrap();
             guard.active_tokens.remove(&id);
-            let title = if let Some(job) = guard.jobs.iter_mut().find(|j| j.id == id) {
+            if let Some(job) = guard.jobs.iter_mut().find(|j| j.id == id) {
                 job.status = if cancelled {
                     DownloadStatus::Paused
                 } else {
@@ -211,11 +211,7 @@ pub(super) async fn run_download_job(
                 job.speed_bps = 0.0;
                 job.eta_seconds = 0;
                 job.elapsed_secs = base_elapsed + job_started.elapsed().as_secs();
-                job.error = if cancelled {
-                    None
-                } else {
-                    Some(err_msg.clone())
-                };
+                job.error = if cancelled { None } else { Some(err_msg) };
                 for s in &mut job.streams {
                     if s.status == StreamDownloadStatus::Downloading {
                         s.status = if cancelled {
@@ -227,21 +223,12 @@ pub(super) async fn run_download_job(
                         s.eta_seconds = 0;
                     }
                 }
-                job.title.clone()
-            } else {
-                initial.title.clone()
-            };
+            }
             let batch = take_next_schedulable_jobs(&mut guard);
             guard.emit(true);
-            (title, batch, guard.events_tx.clone())
+            batch
         };
         spawn_scheduled_jobs(&tokio::runtime::Handle::current(), &store, batch);
-        if !cancelled {
-            let _ = events_tx.try_send(DownloadManagerEvent::JobFailed {
-                title,
-                error: err_msg,
-            });
-        }
     };
 
     if token.is_cancelled() {

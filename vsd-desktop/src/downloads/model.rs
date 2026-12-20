@@ -114,7 +114,6 @@ pub struct DownloadJobSnapshot {
 pub enum DownloadManagerEvent {
     JobsChanged(Vec<DownloadJobSnapshot>),
     JobCompleted { target: String },
-    JobFailed { title: String, error: String },
 }
 
 pub(super) struct JobControl {
