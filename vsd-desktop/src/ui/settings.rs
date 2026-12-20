@@ -19,7 +19,10 @@ use gpui_kit::{
     px,
 };
 
-use super::{scroll_page, sync_placeholders};
+use super::{
+    error_alert, grouped_card, multiline_textarea, new_input, pick_path, row, scroll_page,
+    sync_placeholders,
+};
 use crate::{
     core::{
         http::{format_headers_lines, parse_headers_lines},
@@ -31,7 +34,6 @@ use crate::{
         },
     },
     i18n::{self, Language},
-    ui::{error_alert, grouped_card, multiline_textarea, new_input, pick_path, row},
 };
 
 const NO_AFTER: Option<fn(&mut App)> = None;
@@ -576,7 +578,7 @@ impl SettingsView {
                     headers_alert,
                     true,
                     control_box(
-                        multiline_textarea(&self.default_headers_input, false, window, cx),
+                        multiline_textarea(&self.default_headers_input, window, cx),
                         None,
                     ),
                     cx,

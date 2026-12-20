@@ -30,7 +30,12 @@ use vsd::{
     vsd_mp4::pssh::{PsshBox, SystemId},
 };
 
-use super::{mono_entry_row, parse_headers_or_focus, scroll_page, sync_placeholders};
+use super::{
+    bordered_list, card_enter, card_title, col, collapsible_section, copy_button, error_alert,
+    headers_field, input_paste_button, labeled_field, mono_entry_row, new_input,
+    parse_headers_or_focus, paste_clipboard_into_input, pick_into_input, row, scroll_page,
+    sync_placeholders, warn_alert,
+};
 use crate::{
     core::{
         drm::{DrmSystem, format_key_pairs},
@@ -39,11 +44,6 @@ use crate::{
         settings::{SettingsGlobal, active_language},
     },
     i18n::{self, Language},
-    ui::{
-        bordered_list, card_enter, card_title, col, collapsible_section, copy_button, error_alert,
-        headers_field, input_paste_button, labeled_field, new_input, paste_clipboard_into_input,
-        pick_into_input, row, warn_alert,
-    },
 };
 
 const PLAYREADY_SYSTEM_ID_HEX: &str = "9a04f07998404286ab92e65be0885f95";

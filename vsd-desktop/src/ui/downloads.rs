@@ -25,7 +25,10 @@ use gpui_kit::{
 };
 use vsd::{playlist::MediaType, progress::Eta};
 
-use super::list_row;
+use super::{
+    bordered_list, card_enter, col, collapsible_section, ellipsis_div, error_alert, icon_button,
+    list_row, page_header, row,
+};
 use crate::{
     core::{
         downloads::{
@@ -37,10 +40,6 @@ use crate::{
         split_hms,
     },
     i18n::{self, Language},
-    ui::{
-        bordered_list, card_enter, col, collapsible_section, ellipsis_div, error_alert,
-        icon_button, page_header, row,
-    },
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

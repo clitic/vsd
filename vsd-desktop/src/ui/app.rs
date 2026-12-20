@@ -21,6 +21,15 @@ use gpui_kit::{
 };
 use vsd::tokio::{self, sync::mpsc};
 
+use super::{
+    about::AboutView,
+    capture::{CaptureToSaveEvent, CaptureView},
+    downloads::DownloadsView,
+    license::LicenseView,
+    page_enter,
+    save::{DownloadQueuedEvent, SaveToLicenseEvent, SaveView},
+    settings::SettingsView,
+};
 use crate::{
     core::{
         downloads::{DownloadManager, DownloadManagerEvent, DownloadStatus},
@@ -28,15 +37,6 @@ use crate::{
         settings::{SettingsGlobal, active_language},
     },
     i18n::{self, Language},
-    pages::{
-        about::AboutView,
-        capture::{CaptureToSaveEvent, CaptureView},
-        downloads::DownloadsView,
-        license::LicenseView,
-        save::{DownloadQueuedEvent, SaveToLicenseEvent, SaveView},
-        settings::SettingsView,
-    },
-    ui::page_enter,
 };
 
 /// Top-level workspace sections shown in the primary sidebar.

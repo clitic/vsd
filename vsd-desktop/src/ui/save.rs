@@ -32,7 +32,12 @@ use vsd::{
     tokio::{runtime::Runtime, sync::oneshot},
 };
 
-use super::{mono_entry_row, parse_headers_or_focus, scroll_page, sync_placeholders};
+use super::{
+    bordered_list, card_enter, card_title, col, collapsible_section, copy_button, error_alert,
+    field_label, headers_field, icon_button, input_paste_button, labeled_field, mono_entry_row,
+    new_input, parse_headers_or_focus, paste_clipboard_into_input, pick_into_input, pick_path, row,
+    scroll_page, sync_placeholders, textarea_field, warn_alert,
+};
 use crate::{
     core::{
         STREAM_TYPE_ORDER,
@@ -54,12 +59,6 @@ use crate::{
         split_hms,
     },
     i18n::{self, Language},
-    ui::{
-        bordered_list, card_enter, card_title, col, collapsible_section, copy_button, error_alert,
-        field_label, headers_field, icon_button, input_paste_button, labeled_field,
-        multiline_textarea, new_input, paste_clipboard_into_input, pick_into_input, pick_path, row,
-        warn_alert,
-    },
 };
 
 const COL_PRIMARY: Option<f32> = Some(92.0);
@@ -1326,20 +1325,12 @@ impl SaveView {
                     )
                 })
                 .when(show_keys, |el| {
-                    el.child(labeled_field(
+                    el.child(textarea_field(
                         i18n::save::decryption_keys(l, key_map.map_or(0, |m| m.len())),
-                        v_flex()
-                            .w_full()
-                            .min_w_0()
-                            .child(multiline_textarea(
-                                &self.manual_keys_input,
-                                false,
-                                window,
-                                cx,
-                            ))
-                            .when_some(manual_err, |el, e| {
-                                el.child(div().pt_1p5().child(error_alert("manual-keys-error", e)))
-                            }),
+                        &self.manual_keys_input,
+                        "manual-keys-error",
+                        manual_err,
+                        window,
                         cx,
                     ))
                 }),

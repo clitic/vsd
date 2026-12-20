@@ -37,17 +37,17 @@ use vsd::{
     tokio_util::sync::CancellationToken,
 };
 
-use super::list_row;
+use super::{
+    bordered_list, card_enter, card_title, col, copy_button, error_alert, icon_button,
+    input_paste_button, list_row, new_input, page_header, paste_clipboard_into_input, pick_path,
+    row,
+};
 use crate::{
     core::{
         non_empty_path, non_empty_str,
         settings::{SettingsGlobal, active_language},
     },
     i18n,
-    ui::{
-        bordered_list, card_enter, card_title, col, copy_button, error_alert, icon_button,
-        input_paste_button, new_input, page_header, paste_clipboard_into_input, pick_path, row,
-    },
 };
 
 const DEFAULT_CAPTURE_EXTENSIONS: [&str; 3] = [".m3u", ".m3u8", ".mpd"];
