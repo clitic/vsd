@@ -142,7 +142,7 @@ impl CaptureView {
 
         let opts = CaptureOptions {
             url,
-            cookies_file: self.cookies.path.clone(),
+            cookies_file: self.cookies.valid_path(),
             extensions: DEFAULT_CAPTURE_EXTENSIONS
                 .iter()
                 .map(|e| (*e).to_owned())

@@ -4,7 +4,8 @@ use gpui_kit::{
     AnyElement, App, ClickEvent, IntoElement, ParentElement, SharedString, Styled, Window,
     assets::IconName as LucideIcon,
     component::{
-        Disableable as _, Icon, Sizable as _,
+        Disableable as _, Icon, Sizable as _, Size,
+        alert::Alert,
         button::{Button, ButtonVariants as _},
         h_flex,
         tag::Tag,
@@ -17,7 +18,7 @@ use super::browser::count_netscape_cookies_in_file;
 /// synchronization with global Settings defaults while preserving manual edits.
 #[derive(Clone, Debug)]
 pub(super) struct CookiesFileSelection {
-    pub path: Option<PathBuf>,
+    path: Option<PathBuf>,
     status: Option<Result<usize, String>>,
     last_default: Option<PathBuf>,
 }
@@ -30,6 +31,13 @@ impl CookiesFileSelection {
             status,
             last_default: default_path,
         }
+    }
+
+    pub fn valid_path(&self) -> Option<PathBuf> {
+        if matches!(self.status, Some(Err(_))) {
+            return None;
+        }
+        self.path.clone()
     }
 
     pub fn set_path(&mut self, path: Option<PathBuf>) {
@@ -49,8 +57,8 @@ impl CookiesFileSelection {
     }
 }
 
-/// Render the attached cookies status chip (`Attached N cookies from ...` or
-/// orange parse warning) paired with a dustbin clear button.
+/// Render the attached cookies status chip (`Attached N cookies from ...`) with
+/// a clear button, or a standalone error alert when the file cannot be read or parsed.
 pub(super) fn render_cookies_badge(
     selection: &CookiesFileSelection,
     clear_btn_id: impl Into<SharedString>,
@@ -58,6 +66,23 @@ pub(super) fn render_cookies_badge(
     on_clear: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
 ) -> Option<AnyElement> {
     let path = selection.path.as_ref()?;
+    if let Some(Err(err)) = &selection.status {
+        return Some(
+            Alert::error("cap-cookies-error-alert", err.clone())
+                .with_size(Size::Small)
+                .into_any_element(),
+        );
+    }
+
+    let clear_id: SharedString = clear_btn_id.into();
+    let clear_btn = Button::new(clear_id)
+        .ghost()
+        .xsmall()
+        .icon(Icon::new(LucideIcon::Trash))
+        .accessibility_label("Remove attached cookies")
+        .disabled(disabled)
+        .on_click(on_clear);
+
     let file_name = path
         .file_name()
         .map(|n| n.to_string_lossy().to_string())
@@ -69,28 +94,17 @@ pub(super) fn render_cookies_badge(
                 .small()
                 .child(format!("Attached {count} {noun} from {file_name}"))
         }
-        Some(Err(_)) => Tag::warning()
-            .small()
-            .child(format!("Could not parse cookies from {file_name}")),
+        Some(Err(_)) => unreachable!(),
         None => Tag::primary()
             .small()
             .child(format!("Attached cookies from {file_name}")),
     };
-    let clear_id: SharedString = clear_btn_id.into();
     Some(
         h_flex()
             .gap_1p5()
             .items_center()
             .child(tag)
-            .child(
-                Button::new(clear_id)
-                    .ghost()
-                    .xsmall()
-                    .icon(Icon::new(LucideIcon::Trash))
-                    .accessibility_label("Remove attached cookies")
-                    .disabled(disabled)
-                    .on_click(on_clear),
-            )
+            .child(clear_btn)
             .into_any_element(),
     )
 }

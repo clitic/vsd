@@ -25,7 +25,7 @@ use crate::{
 
 impl CaptureView {
     pub(super) fn render_results(&self, cx: &mut Context<Self>) -> AnyElement {
-        let cookies_file_fwd = self.cookies.path.clone();
+        let cookies_file_fwd = self.cookies.valid_path();
         let total_count = self.captured_requests.len();
         let count_label = match total_count {
             1 => "1 captured".to_owned(),

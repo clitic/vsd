@@ -67,7 +67,8 @@ pub(super) const DEFAULT_CAPTURE_EXTENSIONS: [&str; 3] = [".m3u", ".m3u8", ".mpd
 pub(super) fn count_netscape_cookies_in_file(path: &Path) -> Result<usize, String> {
     let raw = std::fs::read(path)
         .map_err(|e| format!("Failed to read cookies file '{}': {e}", path.display()))?;
-    let parsed = Cookies::parse(&raw).map_err(|e| format!("Invalid cookies file: {e}"))?;
+    let parsed = Cookies::parse(&raw)
+        .map_err(|e| format!("Could not parse cookies from '{}': {e}", path.display()))?;
     Ok(parsed.len())
 }
 

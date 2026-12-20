@@ -16,8 +16,7 @@ use gpui_kit::{
         tab::{Tab, TabBar},
         v_flex,
     },
-    div,
-    px,
+    div, px,
 };
 
 use super::{DownloadJobSnapshot, DownloadManager, DownloadStatus};
