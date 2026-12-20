@@ -2,13 +2,15 @@ use std::path::PathBuf;
 
 use gpui_kit::{
     AnyElement, App, AppContext as _, AsyncApp, Context, Entity, IntoElement, ParentElement,
-    SharedString, Styled, Subscription, Window,
+    Pixels, SharedString, Styled, Subscription, Window,
+    assets::IconName as LucideIcon,
     component::{
-        ActiveTheme as _, Sizable as _, StyledExt as _,
-        button::Button,
+        ActiveTheme as _, Icon, Sizable as _, StyledExt as _, WindowExt as _,
+        button::{Button, ButtonVariants as _},
         group_box::{GroupBox, GroupBoxVariants as _},
         h_flex,
         input::{Input, InputEvent, InputState},
+        notification::Notification,
         v_flex,
     },
     div,
@@ -227,6 +229,7 @@ pub(super) fn path_to_string(path: Option<&PathBuf>) -> String {
 }
 
 pub(super) fn setting_row(
+    icon: LucideIcon,
     title: &'static str,
     description: Option<&'static str>,
     control: AnyElement,
@@ -242,7 +245,17 @@ pub(super) fn setting_row(
                 .flex_1()
                 .min_w_0()
                 .gap_1()
-                .child(div().text_sm().font_medium().child(title))
+                .child(
+                    h_flex()
+                        .items_center()
+                        .gap_2()
+                        .child(
+                            Icon::new(icon)
+                                .small()
+                                .text_color(cx.theme().muted_foreground),
+                        )
+                        .child(div().text_sm().font_medium().child(title)),
+                )
                 .when_some(description, |el, desc| {
                     el.child(
                         div()
@@ -281,39 +294,89 @@ pub(super) fn setting_group(title: &'static str, rows: Vec<AnyElement>, cx: &App
         .into_any_element()
 }
 
+pub(super) fn open_directory(path: PathBuf, window: &mut Window, cx: &mut App) {
+    if path.is_dir() {
+        cx.open_with_system(&path);
+    } else {
+        window.push_notification(
+            Notification::warning(format!(
+                "Directory '{}' does not exist yet.",
+                path.display()
+            )),
+            cx,
+        );
+    }
+}
+
+pub(super) fn render_open_dir_button(
+    id: &'static str,
+    accessibility_label: &'static str,
+    resolve_path: fn(&App) -> PathBuf,
+) -> AnyElement {
+    Button::new(id)
+        .ghost()
+        .xsmall()
+        // `ghost().xsmall()` pads a 12px icon inside a 20px square; pull it
+        // right by 4px so the icon lines up with the unpadded `cleanable` X.
+        .mr(px(-4.))
+        .icon(Icon::new(LucideIcon::FolderOpen))
+        .accessibility_label(accessibility_label)
+        .on_click(move |_, window, cx| {
+            open_directory(resolve_path(cx), window, cx);
+        })
+        .into_any_element()
+}
+
+const SETTING_CONTENT_W: Pixels = px(400.);
+const SETTING_ACTION_W: Pixels = px(76.);
+
+pub(super) fn render_setting_control(
+    field: impl IntoElement,
+    trailing: Option<AnyElement>,
+) -> AnyElement {
+    h_flex()
+        .w(SETTING_CONTENT_W)
+        .flex_shrink_0()
+        .gap_2()
+        .items_center()
+        .child(div().flex_1().min_w_0().child(field))
+        .when_some(trailing, |el, action| {
+            el.child(div().w(SETTING_ACTION_W).flex_shrink_0().child(action))
+        })
+        .into_any_element()
+}
+
 pub(super) fn render_browse_control(
     id: &'static str,
     input: &Entity<InputState>,
     browse_title: &'static str,
     pick_directories: bool,
     on_pick: fn(&mut AppSettings, PathBuf),
+    suffix: Option<AnyElement>,
 ) -> AnyElement {
     let input_for_click = input.clone();
-    h_flex()
-        .gap_2()
-        .w(px(400.))
-        .items_center()
-        .child(
-            div()
-                .flex_1()
-                .min_w_0()
-                .child(Input::new(input).cleanable(true).small()),
-        )
-        .child(
-            Button::new(SharedString::from(format!("browse-{id}")))
-                .outline()
-                .small()
-                .label("Browse\u{2026}")
-                .on_click(move |_, window, cx| {
-                    SettingsView::browse_path_into(
-                        input_for_click.clone(),
-                        browse_title,
-                        pick_directories,
-                        on_pick,
-                        window,
-                        cx,
-                    );
-                }),
-        )
-        .into_any_element()
+    let browse_btn = Button::new(SharedString::from(format!("browse-{id}")))
+        .w_full()
+        .outline()
+        .small()
+        .label("Browse")
+        .on_click(move |_, window, cx| {
+            SettingsView::browse_path_into(
+                input_for_click.clone(),
+                browse_title,
+                pick_directories,
+                on_pick,
+                window,
+                cx,
+            );
+        })
+        .into_any_element();
+
+    let field = if let Some(action) = suffix {
+        Input::new(input).cleanable(false).small().suffix(action)
+    } else {
+        Input::new(input).cleanable(true).small()
+    };
+
+    render_setting_control(field, Some(browse_btn))
 }

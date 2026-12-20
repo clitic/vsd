@@ -144,7 +144,7 @@ impl LicenseView {
                                         Button::new(browse_id)
                                             .outline()
                                             .small()
-                                            .label("Browse\u{2026}")
+                                            .label("Browse")
                                             .disabled(!enabled)
                                             .on_click(cx.listener(move |_, _, window, cx| {
                                                 LicenseView::browse_path_into(
@@ -221,7 +221,7 @@ impl LicenseView {
                             Button::new("lic-browse-input")
                                 .outline()
                                 .icon(Icon::new(LucideIcon::FolderOpen))
-                                .label("Browse\u{2026}")
+                                .label("Browse")
                                 .on_click(cx.listener(move |_, _, window, cx| {
                                     LicenseView::browse_path_into(
                                         input_source.clone(),

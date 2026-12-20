@@ -129,7 +129,7 @@ impl SaveView {
                                         Button::new("save-browse-cookies")
                                             .outline()
                                             .small()
-                                            .label("Browse\u{2026}")
+                                            .label("Browse")
                                             .on_click(cx.listener(|this, _, window, cx| {
                                                 this.browse_cookies_file(window, cx);
                                             })),
@@ -180,7 +180,7 @@ impl SaveView {
                                 Button::new("browse-playlist")
                                     .outline()
                                     .icon(Icon::new(LucideIcon::FolderOpen))
-                                    .label("Browse\u{2026}")
+                                    .label("Browse")
                                     .on_click(cx.listener(|this, _, window, cx| {
                                         this.browse_playlist_file(window, cx);
                                     })),

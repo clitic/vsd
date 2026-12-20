@@ -1,16 +1,12 @@
-use std::path::PathBuf;
-
 use gpui_kit::{
     AnyElement, App, Context, InteractiveElement as _, IntoElement, ParentElement, Render,
     SharedString, Styled, Window,
     assets::IconName as LucideIcon,
     component::{
-        ActiveTheme as _, Icon, Sizable as _, StyledExt as _, WindowExt as _,
-        button::Button,
+        ActiveTheme as _, Icon, Sizable as _, StyledExt as _,
         group_box::{GroupBox, GroupBoxVariants as _},
         h_flex,
         link::Link,
-        notification::Notification,
         scroll::ScrollableElement as _,
         tag::Tag,
         v_flex,
@@ -18,30 +14,13 @@ use gpui_kit::{
     div,
 };
 
-use crate::{
-    settings::{SettingsGlobal, data_dir_path},
-    widgets::page_header,
-};
+use crate::widgets::page_header;
 
 pub struct AboutView;
 
 impl AboutView {
     pub fn new() -> Self {
         Self
-    }
-
-    fn open_directory(path: PathBuf, window: &mut Window, cx: &mut App) {
-        if path.is_dir() {
-            cx.open_with_system(&path);
-        } else {
-            window.push_notification(
-                Notification::warning(format!(
-                    "Directory '{}' does not exist yet.",
-                    path.display()
-                )),
-                cx,
-            );
-        }
     }
 
     fn info_row(icon: LucideIcon, label: &'static str, right: AnyElement, cx: &App) -> AnyElement {
@@ -69,65 +48,6 @@ impl AboutView {
                     ),
             )
             .child(div().min_w_0().child(right))
-            .into_any_element()
-    }
-
-    fn path_row(
-        id: &'static str,
-        icon: LucideIcon,
-        label: &'static str,
-        path: PathBuf,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
-        let display_path = path.display().to_string();
-        h_flex()
-            .w_full()
-            .min_w_0()
-            .items_center()
-            .justify_between()
-            .gap_6()
-            .child(
-                h_flex()
-                    .flex_1()
-                    .min_w_0()
-                    .items_center()
-                    .gap_2()
-                    .child(
-                        Icon::new(icon)
-                            .small()
-                            .text_color(cx.theme().muted_foreground),
-                    )
-                    .child(
-                        v_flex()
-                            .flex_1()
-                            .min_w_0()
-                            .gap_1()
-                            .child(div().text_sm().font_medium().child(label))
-                            .child(
-                                div()
-                                    .w_full()
-                                    .min_w_0()
-                                    .overflow_hidden()
-                                    .whitespace_nowrap()
-                                    .text_ellipsis()
-                                    .text_xs()
-                                    .text_color(cx.theme().muted_foreground)
-                                    .child(display_path),
-                            ),
-                    ),
-            )
-            .child(
-                div().flex_shrink_0().child(
-                    Button::new(id)
-                        .outline()
-                        .small()
-                        .icon(Icon::new(LucideIcon::FolderOpen))
-                        .label("Open Folder")
-                        .on_click(move |_, window, cx| {
-                            Self::open_directory(path.clone(), window, cx);
-                        }),
-                ),
-            )
             .into_any_element()
     }
 
@@ -181,10 +101,6 @@ impl AboutView {
 
 impl Render for AboutView {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let settings = cx.global::<SettingsGlobal>().0.clone();
-        let data_dir = data_dir_path();
-        let download_dir = settings.effective_download_dir();
-
         let overview_header = v_flex()
             .w_full()
             .min_w_0()
@@ -249,27 +165,6 @@ impl Render for AboutView {
             cx,
         );
 
-        let storage_card = Self::grouped_card(
-            Some("Storage"),
-            vec![
-                Self::path_row(
-                    "about-open-data-dir",
-                    LucideIcon::Database,
-                    "Data Directory",
-                    data_dir,
-                    cx,
-                ),
-                Self::path_row(
-                    "about-open-download-dir",
-                    LucideIcon::HardDrive,
-                    "Downloads Directory",
-                    download_dir,
-                    cx,
-                ),
-            ],
-            cx,
-        );
-
         let resources_card = Self::grouped_card(
             Some("Resources"),
             vec![
@@ -315,12 +210,11 @@ impl Render for AboutView {
             .gap_5()
             .child(page_header(
                 "About",
-                "Application details, local storage locations, and project resources.",
+                "Application details and project resources.",
                 None,
                 cx,
             ))
             .child(overview_card)
-            .child(storage_card)
             .child(resources_card);
 
         v_flex().size_full().flex_1().min_h_0().child(content)
