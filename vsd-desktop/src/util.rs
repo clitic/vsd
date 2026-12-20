@@ -35,11 +35,6 @@ pub fn opt_path_string(path: Option<&Path>) -> String {
     path.map(|p| p.display().to_string()).unwrap_or_default()
 }
 
-/// Return `true` when both an optional URL and optional path are non-empty.
-pub fn is_pair_configured(url: Option<&str>, path: Option<&Path>) -> bool {
-    non_empty_str(url).is_some() && non_empty_path(path).is_some()
-}
-
 /// Split a duration in seconds into `(hours, minutes, seconds)`.
 pub fn split_hms(total_secs: u64) -> (u64, u64, u64) {
     (total_secs / 3600, (total_secs % 3600) / 60, total_secs % 60)

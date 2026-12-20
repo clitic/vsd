@@ -52,9 +52,8 @@ impl SaveView {
                         .on_click(cx.listener(|this, _, window, cx| {
                             this.attached_headers_count = 0;
                             this.attached_cookies_netscape = None;
-                            let default_headers = format_headers_lines(
-                                &cx.global::<SettingsGlobal>().0.defaults.headers,
-                            );
+                            let default_headers =
+                                format_headers_lines(&cx.global::<SettingsGlobal>().0.headers);
                             this.headers_error = parse_headers_lines(&default_headers).err();
                             this.headers_input
                                 .update(cx, |s, cx| s.set_value(default_headers, window, cx));

@@ -21,7 +21,7 @@ use vsd::{
     },
 };
 
-use crate::util::{atomic_write_json, is_pair_configured, non_empty_path, non_empty_str};
+use crate::util::{atomic_write_json, non_empty_path, non_empty_str};
 
 pub const MIN_THREADS: u8 = 1;
 pub const MAX_THREADS: u8 = 16;
@@ -52,43 +52,34 @@ where
     save_res
 }
 
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
-#[serde(default)]
-pub struct DefaultDownloadOptions {
-    pub cookies_file: Option<PathBuf>,
-    pub headers: Vec<(String, String)>,
-}
-
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct AppSettings {
     pub download_dir: PathBuf,
-    pub proxy: Option<String>,
-    pub retries: u8,
-    pub threads: u8,
-    pub max_concurrent_downloads: u8,
-    pub widevine_device: Option<PathBuf>,
-    pub widevine_url: Option<String>,
-    pub playready_device: Option<PathBuf>,
-    pub playready_url: Option<String>,
     pub ffmpeg_path: Option<PathBuf>,
-    pub defaults: DefaultDownloadOptions,
+    pub concurrent_downloads: u8,
+    pub threads: u8,
+    pub retries: u8,
+    pub proxy: Option<String>,
+    pub cookies_path: Option<PathBuf>,
+    pub headers: Vec<(String, String)>,
+    pub widevine_device: Option<PathBuf>,
+    pub playready_device: Option<PathBuf>,
 }
 
 impl Default for AppSettings {
     fn default() -> Self {
         Self {
             download_dir: default_download_dir(),
-            proxy: None,
-            retries: 10,
-            threads: 5,
-            max_concurrent_downloads: 3,
-            widevine_device: None,
-            widevine_url: None,
-            playready_device: None,
-            playready_url: None,
             ffmpeg_path: None,
-            defaults: DefaultDownloadOptions::default(),
+            concurrent_downloads: 3,
+            threads: 5,
+            retries: 10,
+            proxy: None,
+            cookies_path: None,
+            headers: Vec::new(),
+            widevine_device: None,
+            playready_device: None,
         }
     }
 }
@@ -121,23 +112,17 @@ impl AppSettings {
         self.retries.clamp(MIN_RETRIES, MAX_RETRIES)
     }
 
-    pub fn effective_max_concurrent_downloads(&self) -> usize {
-        self.max_concurrent_downloads
+    pub fn effective_concurrent_downloads(&self) -> usize {
+        self.concurrent_downloads
             .clamp(MIN_CONCURRENT_DOWNLOADS, MAX_CONCURRENT_DOWNLOADS) as usize
     }
 
-    pub fn has_widevine_config(&self) -> bool {
-        is_pair_configured(
-            self.widevine_url.as_deref(),
-            self.widevine_device.as_deref(),
-        )
+    pub fn has_widevine_device(&self) -> bool {
+        non_empty_path(self.widevine_device.as_deref()).is_some()
     }
 
-    pub fn has_playready_config(&self) -> bool {
-        is_pair_configured(
-            self.playready_url.as_deref(),
-            self.playready_device.as_deref(),
-        )
+    pub fn has_playready_device(&self) -> bool {
+        non_empty_path(self.playready_device.as_deref()).is_some()
     }
 }
 

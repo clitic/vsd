@@ -59,12 +59,7 @@ impl CaptureView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        let default_cookies = cx
-            .global::<SettingsGlobal>()
-            .0
-            .defaults
-            .cookies_file
-            .clone();
+        let default_cookies = cx.global::<SettingsGlobal>().0.cookies_path.clone();
 
         let url_input =
             cx.new(|cx| InputState::new(window, cx).placeholder("https://example.com/watch"));
@@ -79,12 +74,7 @@ impl CaptureView {
             },
         );
         let sub_settings = cx.observe_global::<SettingsGlobal>(|this, cx| {
-            let current_default = cx
-                .global::<SettingsGlobal>()
-                .0
-                .defaults
-                .cookies_file
-                .clone();
+            let current_default = cx.global::<SettingsGlobal>().0.cookies_path.clone();
             if this.cookies.sync_default(current_default) {
                 cx.notify();
             }

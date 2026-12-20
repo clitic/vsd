@@ -106,8 +106,8 @@ impl SaveView {
         let initial_ffmpeg_path = settings.ffmpeg_path.clone();
         let initial_ffmpeg_available = settings.resolved_ffmpeg().is_some();
         let initial_download_dir = settings.effective_download_dir();
-        let initial_cookies = settings.defaults.cookies_file.clone();
-        let default_headers = format_headers_lines(&settings.defaults.headers);
+        let initial_cookies = settings.cookies_path.clone();
+        let default_headers = format_headers_lines(&settings.headers);
         let headers_error = parse_headers_lines(&default_headers).err();
 
         let url_input = cx.new(|cx| {
@@ -188,7 +188,7 @@ impl SaveView {
         );
         let sub_settings = cx.observe_global_in::<SettingsGlobal>(window, |this, window, cx| {
             let settings = &cx.global::<SettingsGlobal>().0;
-            let current_default = settings.defaults.cookies_file.clone();
+            let current_default = settings.cookies_path.clone();
             let current_download_dir = settings.effective_download_dir();
             let current_ffmpeg_path = settings.ffmpeg_path.clone();
             let ffmpeg_path_changed = this.last_ffmpeg_path != current_ffmpeg_path;
@@ -270,8 +270,8 @@ impl SaveView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let defaults = &cx.global::<SettingsGlobal>().0.defaults;
-        let merged_headers = merge_headers(&defaults.headers, &headers);
+        let default_headers = &cx.global::<SettingsGlobal>().0.headers;
+        let merged_headers = merge_headers(default_headers, &headers);
         let formatted_headers = format_headers_lines(&merged_headers);
         self.headers_error = parse_headers_lines(&formatted_headers).err();
 

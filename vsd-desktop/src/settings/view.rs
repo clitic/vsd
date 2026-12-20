@@ -118,8 +118,8 @@ impl SettingsView {
             cx,
             MIN_CONCURRENT_DOWNLOADS,
             MAX_CONCURRENT_DOWNLOADS,
-            |s| s.max_concurrent_downloads,
-            |s, val| s.max_concurrent_downloads = val,
+            |s| s.concurrent_downloads,
+            |s, val| s.concurrent_downloads = val,
             &mut subscriptions,
         );
 
@@ -145,8 +145,8 @@ impl SettingsView {
             window,
             cx,
             "Path to Netscape cookies.txt",
-            opt_path_string(initial.defaults.cookies_file.as_deref()),
-            |s, val| s.defaults.cookies_file = val.map(PathBuf::from),
+            opt_path_string(initial.cookies_path.as_deref()),
+            |s, val| s.cookies_path = val.map(PathBuf::from),
             &mut subscriptions,
         );
 
@@ -154,7 +154,7 @@ impl SettingsView {
             TextareaState::new(window, cx)
                 .rows(3)
                 .placeholder("Key: Value (one per line)")
-                .default_value(format_headers_lines(&initial.defaults.headers))
+                .default_value(format_headers_lines(&initial.headers))
         });
         let headers_sub = cx.subscribe_in(
             &default_headers_input,
@@ -165,7 +165,7 @@ impl SettingsView {
                     match parse_headers_lines(&raw) {
                         Ok(parsed) => {
                             this.headers_error = None;
-                            let _ = update_and_save_settings(cx, |s| s.defaults.headers = parsed);
+                            let _ = update_and_save_settings(cx, |s| s.headers = parsed);
                             cx.notify();
                         }
                         Err(err) => {
@@ -239,7 +239,7 @@ impl SettingsView {
             inp.set_value(defaults.retries.to_string(), window, cx);
         });
         self.max_concurrent_input.update(cx, |inp, cx| {
-            inp.set_value(defaults.max_concurrent_downloads.to_string(), window, cx);
+            inp.set_value(defaults.concurrent_downloads.to_string(), window, cx);
         });
         self.widevine_device_input.update(cx, |inp, cx| {
             inp.set_value(
@@ -257,13 +257,13 @@ impl SettingsView {
         });
         self.default_cookies_input.update(cx, |inp, cx| {
             inp.set_value(
-                opt_path_string(defaults.defaults.cookies_file.as_deref()),
+                opt_path_string(defaults.cookies_path.as_deref()),
                 window,
                 cx,
             );
         });
         self.default_headers_input.update(cx, |inp, cx| {
-            inp.set_value(format_headers_lines(&defaults.defaults.headers), window, cx);
+            inp.set_value(format_headers_lines(&defaults.headers), window, cx);
         });
 
         window.push_notification(Notification::info("Restored default settings."), cx);

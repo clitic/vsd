@@ -60,8 +60,8 @@ impl SaveView {
         }
 
         let settings = &cx.global::<SettingsGlobal>().0;
-        let wv_ready = settings.has_widevine_config();
-        let pr_ready = settings.has_playready_config();
+        let wv_ready = settings.has_widevine_device();
+        let pr_ready = settings.has_playready_device();
 
         let manual_status = self.manual_keys_result.as_ref();
         let manual_error = manual_status.and_then(|r| r.as_ref().err().cloned());

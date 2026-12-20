@@ -169,7 +169,7 @@ impl SettingsView {
                         &self.default_cookies_input,
                         "Select Netscape cookies.txt",
                         false,
-                        |s, p| s.defaults.cookies_file = Some(p),
+                        |s, p| s.cookies_path = Some(p),
                         None,
                     ),
                     cx,

@@ -113,7 +113,7 @@ impl VsdApp {
         let initial_max_concurrent = cx
             .global::<SettingsGlobal>()
             .0
-            .effective_max_concurrent_downloads();
+            .effective_concurrent_downloads();
         let download_manager = Arc::new(
             DownloadManager::new(dl_tx, initial_max_concurrent)
                 .expect("failed to initialize download manager"),
@@ -124,7 +124,7 @@ impl VsdApp {
             let limit = cx
                 .global::<SettingsGlobal>()
                 .0
-                .effective_max_concurrent_downloads();
+                .effective_concurrent_downloads();
             dm_settings.set_max_concurrent(limit);
             cx.notify();
         });

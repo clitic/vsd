@@ -53,11 +53,9 @@ impl LicenseView {
         cx: &mut Context<Self>,
     ) -> Self {
         let settings = &cx.global::<SettingsGlobal>().0;
-        let wv_url = settings.widevine_url.clone().unwrap_or_default();
         let wv_dev = opt_path_string(settings.widevine_device.as_deref());
-        let pr_url = settings.playready_url.clone().unwrap_or_default();
         let pr_dev = opt_path_string(settings.playready_device.as_deref());
-        let default_headers = format_headers_lines(&settings.defaults.headers);
+        let default_headers = format_headers_lines(&settings.headers);
         let headers_error = parse_headers_lines(&default_headers).err();
 
         let input_source = cx.new(|cx| {
@@ -65,9 +63,7 @@ impl LicenseView {
                 .placeholder("https://example.com/manifest.mpd, ./init.mp4, or Base64 PSSH")
         });
         let wv_url_input = cx.new(|cx| {
-            InputState::new(window, cx)
-                .placeholder("https://license.example.com/widevine")
-                .default_value(wv_url)
+            InputState::new(window, cx).placeholder("https://license.example.com/widevine")
         });
         let wv_device_input = cx.new(|cx| {
             InputState::new(window, cx)
@@ -75,9 +71,7 @@ impl LicenseView {
                 .default_value(wv_dev)
         });
         let pr_url_input = cx.new(|cx| {
-            InputState::new(window, cx)
-                .placeholder("https://license.example.com/playready")
-                .default_value(pr_url)
+            InputState::new(window, cx).placeholder("https://license.example.com/playready")
         });
         let pr_device_input = cx.new(|cx| {
             InputState::new(window, cx)
@@ -229,8 +223,7 @@ impl LicenseView {
         let cookies_file = cx
             .global::<SettingsGlobal>()
             .0
-            .defaults
-            .cookies_file
+            .cookies_path
             .clone()
             .filter(|p| !p.as_os_str().is_empty());
 
