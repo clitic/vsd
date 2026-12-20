@@ -23,10 +23,10 @@ use vsd::tokio::{self, sync::mpsc};
 
 use crate::{
     core::{
+        downloads::{DownloadManager, DownloadManagerEvent, DownloadStatus},
         format_bytes,
         settings::{SettingsGlobal, active_language},
     },
-    downloads::{DownloadManager, DownloadManagerEvent, DownloadStatus},
     i18n::{self, Language},
     pages::{
         about::AboutView,

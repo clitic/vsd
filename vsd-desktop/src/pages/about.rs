@@ -2,17 +2,15 @@ use gpui_kit::{
     AnyElement, App, Context, InteractiveElement as _, IntoElement, MouseButton, ParentElement,
     Render, SharedString, StatefulInteractiveElement as _, Styled, Window,
     assets::IconName as LucideIcon,
-    component::{
-        ActiveTheme as _, Icon, Sizable as _, StyledExt as _, h_flex,
-        scroll::ScrollableElement as _, tag::Tag, v_flex,
-    },
+    component::{ActiveTheme as _, Icon, Sizable as _, StyledExt as _, h_flex, tag::Tag},
     div,
 };
 
+use super::scroll_page;
 use crate::{
     core::settings::active_language,
     i18n,
-    ui::{col, grouped_card, page_header, row},
+    ui::{col, grouped_card, row},
 };
 
 pub struct AboutView;
@@ -70,69 +68,75 @@ fn ext_link(
         .into_any_element()
 }
 
-impl Render for AboutView {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let l = active_language(cx);
-        let overview = col()
-            .gap_1p5()
-            .child(
-                row()
-                    .items_center()
-                    .gap_2()
-                    .child(
-                        Icon::new(LucideIcon::Film)
-                            .small()
-                            .text_color(cx.theme().primary),
-                    )
-                    .child(
-                        div()
-                            .text_base()
-                            .font_semibold()
-                            .text_color(cx.theme().foreground)
-                            .child(i18n::common::app_title(l)),
-                    )
-                    .child(Tag::secondary().small().child(format!("v{}", vsd::VERSION))),
-            )
-            .child(
-                div()
-                    .text_sm()
-                    .text_color(cx.theme().muted_foreground)
-                    .child(i18n::about::description(l)),
-            )
-            .into_any_element();
+fn parse_author(authors: &str) -> Option<(&str, &str, &str)> {
+    let (name, rest) = authors.split_once('<')?;
+    let (email, tail) = rest.split_once('>')?;
+    Some((name.trim(), email.trim(), tail))
+}
 
-        let authors = env!("CARGO_PKG_AUTHORS");
-        let author_val = if let Some((name, rest)) = authors.split_once('<')
-            && let Some((email, tail)) = rest.split_once('>')
-        {
-            let (name, email) = (name.trim(), email.trim());
-            h_flex()
+fn render_overview(l: i18n::Language, cx: &App) -> AnyElement {
+    col()
+        .gap_1p5()
+        .child(
+            row()
                 .items_center()
-                .text_sm()
-                .text_color(cx.theme().muted_foreground)
-                .child(ext_link(
-                    "about-link-author-profile",
-                    name.to_owned(),
-                    format!("https://github.com/{name}"),
-                    cx,
-                ))
-                .child(" <")
-                .child(ext_link(
-                    "about-link-author-email",
-                    email.to_owned(),
-                    format!("mailto:{email}"),
-                    cx,
-                ))
-                .child(format!(">{tail}"))
-                .into_any_element()
-        } else {
+                .gap_2()
+                .child(
+                    Icon::new(LucideIcon::Film)
+                        .small()
+                        .text_color(cx.theme().primary),
+                )
+                .child(
+                    div()
+                        .text_base()
+                        .font_semibold()
+                        .text_color(cx.theme().foreground)
+                        .child(i18n::common::app_title(l)),
+                )
+                .child(Tag::secondary().small().child(format!("v{}", vsd::VERSION))),
+        )
+        .child(
             div()
                 .text_sm()
                 .text_color(cx.theme().muted_foreground)
-                .child(authors)
-                .into_any_element()
-        };
+                .child(i18n::about::description(l)),
+        )
+        .into_any_element()
+}
 
+fn render_authors(cx: &App) -> AnyElement {
+    let authors = env!("CARGO_PKG_AUTHORS");
+    let Some((name, email, tail)) = parse_author(authors) else {
+        return div()
+            .text_sm()
+            .text_color(cx.theme().muted_foreground)
+            .child(authors)
+            .into_any_element();
+    };
+    h_flex()
+        .items_center()
+        .text_sm()
+        .text_color(cx.theme().muted_foreground)
+        .child(ext_link(
+            "about-link-author-profile",
+            name.to_owned(),
+            format!("https://github.com/{name}"),
+            cx,
+        ))
+        .child(" <")
+        .child(ext_link(
+            "about-link-author-email",
+            email.to_owned(),
+            format!("mailto:{email}"),
+            cx,
+        ))
+        .child(format!(">{tail}"))
+        .into_any_element()
+}
+
+impl Render for AboutView {
+    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let l = active_language(cx);
         let license_val = h_flex()
             .items_center()
             .text_sm()
@@ -153,8 +157,13 @@ impl Render for AboutView {
             .into_any_element();
 
         let mut rows = vec![
-            overview,
-            info_row(LucideIcon::User, i18n::about::author(l), author_val, cx),
+            render_overview(l, cx),
+            info_row(
+                LucideIcon::User,
+                i18n::about::author(l),
+                render_authors(cx),
+                cx,
+            ),
             info_row(LucideIcon::Scale, i18n::about::license(l), license_val, cx),
         ];
         rows.extend(
@@ -188,22 +197,13 @@ impl Render for AboutView {
             .map(|(id, icon, label, url)| info_row(icon, label, ext_link(id, url, url, cx), cx)),
         );
 
-        v_flex().size_full().flex_1().min_h_0().child(
-            v_flex()
-                .id("about-view-scroll")
-                .size_full()
-                .flex_1()
-                .min_h_0()
-                .overflow_y_scrollbar()
-                .p_6()
-                .gap_5()
-                .child(page_header(
-                    i18n::about::title(l),
-                    i18n::about::subtitle(l),
-                    None,
-                    cx,
-                ))
-                .child(grouped_card(None, rows, cx)),
+        scroll_page(
+            "about-view-scroll",
+            i18n::about::title(l),
+            i18n::about::subtitle(l),
+            None,
+            [grouped_card(None, rows, cx)],
+            cx,
         )
     }
 }

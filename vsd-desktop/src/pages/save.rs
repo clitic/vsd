@@ -17,7 +17,6 @@ use gpui_kit::{
         h_flex,
         input::{Input, InputEvent, InputState, TextareaState},
         notification::Notification,
-        scroll::ScrollableElement as _,
         switch::Switch,
         tag::Tag,
         v_flex,
@@ -33,9 +32,11 @@ use vsd::{
     tokio::{runtime::Runtime, sync::oneshot},
 };
 
+use super::{mono_entry_row, parse_headers_or_focus, scroll_page, sync_placeholders};
 use crate::{
     core::{
         STREAM_TYPE_ORDER,
+        downloads::{DownloadJobRequest, DownloadManager, StartJobError},
         drm::{
             DrmSystem, EncryptionSummary, StreamEncryptionInfo, can_start_decrypted_download,
             inspect_streams_encryption, parse_keys_str, summarize_selected_encryption,
@@ -52,13 +53,12 @@ use crate::{
         },
         split_hms,
     },
-    downloads::{DownloadJobRequest, DownloadManager, StartJobError},
     i18n::{self, Language},
     ui::{
-        bordered_list, card_enter, card_title, col, collapsible_section, copy_button, ellipsis_div,
-        error_alert, field_label, headers_field, icon_button, input_paste_button, labeled_field,
-        multiline_textarea, new_input, page_header, paste_clipboard_into_input, pick_into_input,
-        pick_path, row, warn_alert,
+        bordered_list, card_enter, card_title, col, collapsible_section, copy_button, error_alert,
+        field_label, headers_field, icon_button, input_paste_button, labeled_field,
+        multiline_textarea, new_input, paste_clipboard_into_input, pick_into_input, pick_path, row,
+        warn_alert,
     },
 };
 
@@ -332,24 +332,27 @@ impl SaveView {
     }
 
     fn sync_placeholders(&self, l: Language, w: &mut Window, cx: &mut App) {
-        for (inp, ph) in [
-            (&self.url_input, i18n::save::url_placeholder(l)),
-            (&self.base_url_input, i18n::save::base_url_placeholder(l)),
-            (
-                &self.cookies_file_input,
-                i18n::common::cookies_path_placeholder(l),
-            ),
-            (&self.query_input, i18n::save::query_placeholder(l)),
-            (&self.clip_input, i18n::save::clip_placeholder(l)),
-        ] {
-            inp.update(cx, |s, cx| s.set_placeholder(ph, w, cx));
-        }
-        self.headers_input.update(cx, |s, cx| {
-            s.set_placeholder(i18n::common::headers_placeholder(l), w, cx)
-        });
-        self.manual_keys_input.update(cx, |s, cx| {
-            s.set_placeholder(i18n::save::manual_keys_placeholder(l), w, cx)
-        });
+        sync_placeholders(
+            &[
+                (&self.url_input, i18n::save::url_placeholder(l)),
+                (&self.base_url_input, i18n::save::base_url_placeholder(l)),
+                (
+                    &self.cookies_file_input,
+                    i18n::common::cookies_path_placeholder(l),
+                ),
+                (&self.query_input, i18n::save::query_placeholder(l)),
+                (&self.clip_input, i18n::save::clip_placeholder(l)),
+            ],
+            &[
+                (&self.headers_input, i18n::common::headers_placeholder(l)),
+                (
+                    &self.manual_keys_input,
+                    i18n::save::manual_keys_placeholder(l),
+                ),
+            ],
+            w,
+            cx,
+        );
         if self.loaded.is_none() {
             self.output_input.update(cx, |s, cx| {
                 s.set_placeholder(i18n::save::output_placeholder_default(l), w, cx)
@@ -384,19 +387,17 @@ impl SaveView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Option<Vec<(String, String)>> {
-        match parse_headers_lines(&self.headers_input.read(cx).value()) {
-            Ok(h) => {
-                self.headers_error = None;
-                Some(h)
-            }
-            Err(err) => {
-                self.headers_error = Some(err);
-                self.options_open = true;
-                self.headers_input.focus_handle(cx).focus(window, cx);
-                cx.notify();
-                None
-            }
+        let parsed = parse_headers_or_focus(
+            &self.headers_input,
+            &mut self.headers_error,
+            &mut self.options_open,
+            window,
+            cx,
+        );
+        if parsed.is_none() {
+            cx.notify();
         }
+        parsed
     }
 
     fn paste_url_from_clipboard(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -490,36 +491,43 @@ impl SaveView {
             let _ = this.update_in(cx, |this, w, cx| {
                 this.loading_playlist = false;
                 match res {
-                    Ok(loaded) => {
-                        this.loaded_source_input = input;
-                        this.stream_summaries = loaded
-                            .master
-                            .streams
-                            .iter()
-                            .enumerate()
-                            .map(|(i, st)| summarize_stream(i, st))
-                            .collect();
-                        let picked: BTreeSet<usize> =
-                            select_default_streams(&loaded.master.streams)
-                                .into_iter()
-                                .collect();
-                        this.default_selected_indices = picked.clone();
-                        this.selected_indices = picked;
-                        let st = &cx.global::<SettingsGlobal>().0;
-                        this.merge = true;
-                        this.last_ffmpeg_path = st.ffmpeg_path.clone();
-                        this.ffmpeg_available = st.resolved_ffmpeg().is_some();
-                        this.output_user_edited = false;
-                        this.stashed_output_name = None;
-                        this.loaded = Some(loaded);
-                        this.refresh_selection_state(w, cx);
-                    }
+                    Ok(loaded) => this.on_playlist_loaded(input, loaded, w, cx),
                     Err(e) => this.load_error = Some(e),
                 }
                 cx.notify();
             });
         })
         .detach();
+    }
+
+    fn on_playlist_loaded(
+        &mut self,
+        input: String,
+        loaded: LoadedPlaylist,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.loaded_source_input = input;
+        self.stream_summaries = loaded
+            .master
+            .streams
+            .iter()
+            .enumerate()
+            .map(|(i, st)| summarize_stream(i, st))
+            .collect();
+        let picked: BTreeSet<usize> = select_default_streams(&loaded.master.streams)
+            .into_iter()
+            .collect();
+        self.default_selected_indices = picked.clone();
+        self.selected_indices = picked;
+        let st = &cx.global::<SettingsGlobal>().0;
+        self.merge = true;
+        self.last_ffmpeg_path = st.ffmpeg_path.clone();
+        self.ffmpeg_available = st.resolved_ffmpeg().is_some();
+        self.output_user_edited = false;
+        self.stashed_output_name = None;
+        self.loaded = Some(loaded);
+        self.refresh_selection_state(window, cx);
     }
 
     fn set_stream_selected(
@@ -546,6 +554,46 @@ impl SaveView {
         cx.notify();
     }
 
+    fn resolve_download_keys(
+        &mut self,
+        decrypt: bool,
+        l: Language,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<HashMap<String, String>> {
+        if !decrypt {
+            return Some(HashMap::new());
+        }
+        let raw = self.manual_keys_input.read(cx).value().trim().to_string();
+        let parsed = if raw.is_empty() {
+            Ok(HashMap::new())
+        } else {
+            parse_keys_str(&raw)
+        };
+        self.manual_keys_result = (!raw.is_empty()).then(|| parsed.clone());
+        if let Err(e) = &parsed {
+            window.push_notification(Notification::error(e.clone()), cx);
+            cx.notify();
+            return None;
+        }
+        if !can_start_decrypted_download(&self.encryption_summary, Some(&parsed)) {
+            if let Some(u) = &self.encryption_summary.has_unsupported {
+                window.push_notification(
+                    Notification::warning(i18n::save::unsupported_encryption_toast(l, u)),
+                    cx,
+                );
+            } else {
+                window.push_notification(
+                    Notification::warning(i18n::save::warn_enter_required_keys(l)),
+                    cx,
+                );
+                self.manual_keys_input.focus_handle(cx).focus(window, cx);
+            }
+            return None;
+        }
+        parsed.ok()
+    }
+
     fn start_download_clicked(
         &mut self,
         decrypt: bool,
@@ -559,34 +607,8 @@ impl SaveView {
                 cx,
             );
         }
-        let keys = if decrypt {
-            let raw = self.manual_keys_input.read(cx).value().trim().to_string();
-            let parsed = if raw.is_empty() {
-                Ok(HashMap::new())
-            } else {
-                parse_keys_str(&raw)
-            };
-            self.manual_keys_result = (!raw.is_empty()).then(|| parsed.clone());
-            if let Err(e) = &parsed {
-                window.push_notification(Notification::error(e.clone()), cx);
-                return cx.notify();
-            }
-            if !can_start_decrypted_download(&self.encryption_summary, Some(&parsed)) {
-                if let Some(u) = &self.encryption_summary.has_unsupported {
-                    return window.push_notification(
-                        Notification::warning(i18n::save::unsupported_encryption_toast(l, u)),
-                        cx,
-                    );
-                }
-                window.push_notification(
-                    Notification::warning(i18n::save::warn_enter_required_keys(l)),
-                    cx,
-                );
-                return self.manual_keys_input.focus_handle(cx).focus(window, cx);
-            }
-            parsed.unwrap_or_default()
-        } else {
-            HashMap::new()
+        let Some(keys) = self.resolve_download_keys(decrypt, l, window, cx) else {
+            return;
         };
 
         let Some(headers) = self.parse_and_focus_headers(window, cx) else {
@@ -957,44 +979,37 @@ impl SaveView {
                         h_flex()
                             .items_center()
                             .gap_1()
-                            .child(
-                                Button::new("fmt-select-all")
-                                    .ghost()
-                                    .xsmall()
-                                    .label(i18n::save::select_all(l))
-                                    .disabled(total_count == 0 || selected_count == total_count)
-                                    .on_click(cx.listener(|this, _, w, cx| {
-                                        this.selected_indices =
-                                            (0..this.stream_summaries.len()).collect();
-                                        this.refresh_selection_state(w, cx);
-                                        cx.notify();
-                                    })),
-                            )
-                            .child(
-                                Button::new("fmt-select-none")
-                                    .ghost()
-                                    .xsmall()
-                                    .label(i18n::save::select_none(l))
-                                    .disabled(selected_count == 0)
-                                    .on_click(cx.listener(|this, _, w, cx| {
-                                        this.selected_indices.clear();
-                                        this.refresh_selection_state(w, cx);
-                                        cx.notify();
-                                    })),
-                            )
-                            .child(
-                                Button::new("fmt-select-reset")
-                                    .ghost()
-                                    .xsmall()
-                                    .label(i18n::save::select_reset(l))
-                                    .disabled(total_count == 0 || is_default)
-                                    .on_click(cx.listener(|this, _, w, cx| {
-                                        this.selected_indices =
-                                            this.default_selected_indices.clone();
-                                        this.refresh_selection_state(w, cx);
-                                        cx.notify();
-                                    })),
-                            ),
+                            .child(selection_btn(
+                                "fmt-select-all",
+                                i18n::save::select_all(l),
+                                total_count == 0 || selected_count == total_count,
+                                cx.listener(|this, _, w, cx| {
+                                    this.selected_indices =
+                                        (0..this.stream_summaries.len()).collect();
+                                    this.refresh_selection_state(w, cx);
+                                    cx.notify();
+                                }),
+                            ))
+                            .child(selection_btn(
+                                "fmt-select-none",
+                                i18n::save::select_none(l),
+                                selected_count == 0,
+                                cx.listener(|this, _, w, cx| {
+                                    this.selected_indices.clear();
+                                    this.refresh_selection_state(w, cx);
+                                    cx.notify();
+                                }),
+                            ))
+                            .child(selection_btn(
+                                "fmt-select-reset",
+                                i18n::save::select_reset(l),
+                                total_count == 0 || is_default,
+                                cx.listener(|this, _, w, cx| {
+                                    this.selected_indices = this.default_selected_indices.clone();
+                                    this.refresh_selection_state(w, cx);
+                                    cx.notify();
+                                }),
+                            )),
                     ),
             );
 
@@ -1237,88 +1252,38 @@ impl SaveView {
             .map(|(ix, k)| {
                 let sys_labels: Vec<&str> = k.systems.iter().map(|sys| sys.label(l)).collect();
                 let ready = key_map.is_some_and(|m| m.contains_key(&k.kid));
-                let preferred = if k.pssh_boxes.len() <= 1 {
-                    k.pssh_boxes.first().cloned()
-                } else if pr_ready && !wv_ready {
-                    k.pssh_boxes
-                        .iter()
-                        .find(|(sys, _)| *sys == DrmSystem::PlayReady)
-                        .or_else(|| k.pssh_boxes.first())
-                        .cloned()
-                } else if wv_ready && !pr_ready {
-                    k.pssh_boxes
-                        .iter()
-                        .find(|(sys, _)| *sys == DrmSystem::Widevine)
-                        .or_else(|| k.pssh_boxes.first())
-                        .cloned()
-                } else {
-                    k.pssh_boxes.first().cloned()
-                };
-                row()
+                let tag = (!sys_labels.is_empty())
+                    .then(|| (SharedString::from(sys_labels.join(" + ")), ready));
+                let preferred = preferred_pssh(&k.pssh_boxes, wv_ready, pr_ready);
+                let actions = h_flex()
                     .items_center()
-                    .justify_between()
-                    .gap_2()
-                    .px_3()
-                    .py_2()
-                    .when(ix > 0, |el| el.border_t_1().border_color(cx.theme().border))
-                    .child(
-                        h_flex()
-                            .flex_1()
-                            .min_w_0()
-                            .items_center()
-                            .gap_2()
-                            .when(!sys_labels.is_empty(), |el| {
-                                let lbl = sys_labels.join(" + ");
-                                el.child(
-                                    div().flex_shrink_0().child(
-                                        if ready {
-                                            Tag::primary()
-                                        } else {
-                                            Tag::secondary()
-                                        }
-                                        .small()
-                                        .child(lbl),
-                                    ),
-                                )
-                            })
-                            .child(
-                                ellipsis_div(k.kid.clone())
-                                    .font_family(cx.theme().mono_font_family.clone())
-                                    .text_sm()
-                                    .text_color(cx.theme().foreground),
-                            ),
-                    )
-                    .child(
-                        h_flex()
-                            .flex_shrink_0()
-                            .items_center()
-                            .gap_1()
-                            .when_some(preferred, |el, (sys, b64)| {
-                                el.child(
-                                    icon_button(
-                                        SharedString::from(format!("req-kid-{}", k.kid)),
-                                        LucideIcon::KeyRound,
-                                        i18n::save::request_keys_in_license_a11y(l, sys.label(l)),
-                                    )
-                                    .on_click(cx.listener(
-                                        move |_, _, _, cx| {
-                                            cx.emit(SaveToLicenseEvent {
-                                                pssh_base64: b64.clone(),
-                                                system: sys,
-                                            })
-                                        },
-                                    )),
-                                )
-                            })
-                            .child(copy_button(
-                                SharedString::from(format!("copy-req-kid-{}", k.kid)),
-                                k.kid.clone(),
-                                i18n::save::copy_kid_a11y(l),
-                                i18n::save::copied_kid,
-                                false,
+                    .gap_1()
+                    .when_some(preferred, |el, (sys, b64)| {
+                        el.child(
+                            icon_button(
+                                SharedString::from(format!("req-kid-{}", k.kid)),
+                                LucideIcon::KeyRound,
+                                i18n::save::request_keys_in_license_a11y(l, sys.label(l)),
+                            )
+                            .on_click(cx.listener(
+                                move |_, _, _, cx| {
+                                    cx.emit(SaveToLicenseEvent {
+                                        pssh_base64: b64.clone(),
+                                        system: sys,
+                                    })
+                                },
                             )),
-                    )
-                    .into_any_element()
+                        )
+                    })
+                    .child(copy_button(
+                        SharedString::from(format!("copy-req-kid-{}", k.kid)),
+                        k.kid.clone(),
+                        i18n::save::copy_kid_a11y(l),
+                        i18n::save::copied_kid,
+                        false,
+                    ))
+                    .into_any_element();
+                mono_entry_row(ix, tag, k.kid.clone(), false, actions, cx)
             })
             .collect();
 
@@ -1502,29 +1467,51 @@ impl SaveView {
 impl Render for SaveView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let l = active_language(cx);
-        v_flex().size_full().flex_1().min_h_0().child(
-            v_flex()
-                .id("save-view-scroll")
-                .size_full()
-                .flex_1()
-                .min_h_0()
-                .overflow_y_scrollbar()
-                .p_6()
-                .gap_5()
-                .child(page_header(
-                    i18n::save::page_title(l),
-                    i18n::save::page_subtitle(l),
-                    None,
-                    cx,
-                ))
-                .child(self.render_source_card(window, cx))
-                .child(self.render_streams_section(cx))
-                .when_some(self.render_decryption_section(window, cx), |el, c| {
-                    el.child(c)
-                })
-                .when_some(self.render_output_section(cx), |el, c| el.child(c)),
+        let mut sections = vec![
+            self.render_source_card(window, cx),
+            self.render_streams_section(cx),
+        ];
+        sections.extend(self.render_decryption_section(window, cx));
+        sections.extend(self.render_output_section(cx));
+        scroll_page(
+            "save-view-scroll",
+            i18n::save::page_title(l),
+            i18n::save::page_subtitle(l),
+            None,
+            sections,
+            cx,
         )
     }
+}
+
+fn selection_btn(
+    id: &'static str,
+    label: &'static str,
+    disabled: bool,
+    on_click: impl Fn(&gpui_kit::ClickEvent, &mut Window, &mut App) + 'static,
+) -> Button {
+    Button::new(id)
+        .ghost()
+        .xsmall()
+        .label(label)
+        .disabled(disabled)
+        .on_click(on_click)
+}
+
+fn preferred_pssh(
+    boxes: &[(DrmSystem, String)],
+    wv_ready: bool,
+    pr_ready: bool,
+) -> Option<(DrmSystem, String)> {
+    let target = match (wv_ready, pr_ready) {
+        (false, true) => Some(DrmSystem::PlayReady),
+        (true, false) => Some(DrmSystem::Widevine),
+        _ => None,
+    };
+    target
+        .and_then(|t| boxes.iter().find(|(sys, _)| *sys == t))
+        .or_else(|| boxes.first())
+        .cloned()
 }
 
 fn col_slot(width: Option<f32>) -> Div {

@@ -7,9 +7,8 @@ use std::{
 
 use base64::Engine;
 use gpui_kit::{
-    AnyElement, App, AppContext as _, ClipboardItem, Context, Entity, Focusable as _,
-    InteractiveElement as _, IntoElement, ParentElement, Render, SharedString, Styled,
-    Subscription, Window,
+    AnyElement, App, AppContext as _, ClipboardItem, Context, Entity, Focusable as _, IntoElement,
+    ParentElement, Render, SharedString, Styled, Subscription, Window,
     assets::IconName as LucideIcon,
     component::{
         ActiveTheme as _, Disableable as _, Icon, Sizable as _, WindowExt as _,
@@ -18,9 +17,7 @@ use gpui_kit::{
         h_flex,
         input::{Input, InputEvent, InputState, TextareaState},
         notification::Notification,
-        scroll::ScrollableElement as _,
         switch::Switch,
-        tag::Tag,
         v_flex,
     },
     div,
@@ -33,6 +30,7 @@ use vsd::{
     vsd_mp4::pssh::{PsshBox, SystemId},
 };
 
+use super::{mono_entry_row, parse_headers_or_focus, scroll_page, sync_placeholders};
 use crate::{
     core::{
         drm::{DrmSystem, format_key_pairs},
@@ -42,9 +40,9 @@ use crate::{
     },
     i18n::{self, Language},
     ui::{
-        bordered_list, card_enter, card_title, col, collapsible_section, copy_button, ellipsis_div,
-        error_alert, headers_field, input_paste_button, labeled_field, new_input, page_header,
-        paste_clipboard_into_input, pick_into_input, row, warn_alert,
+        bordered_list, card_enter, card_title, col, collapsible_section, copy_button, error_alert,
+        headers_field, input_paste_button, labeled_field, new_input, paste_clipboard_into_input,
+        pick_into_input, row, warn_alert,
     },
 };
 
@@ -127,22 +125,22 @@ impl LicenseView {
                 return;
             }
             this.last_lang = l;
-            for (inp, ph) in [
-                (&this.input_source, i18n::license::source_placeholder(l)),
-                (
-                    &this.wv_device_input,
-                    i18n::license::wv_device_placeholder(l),
-                ),
-                (
-                    &this.pr_device_input,
-                    i18n::license::pr_device_placeholder(l),
-                ),
-            ] {
-                inp.update(cx, |s, cx| s.set_placeholder(ph, w, cx));
-            }
-            this.headers_input.update(cx, |s, cx| {
-                s.set_placeholder(i18n::common::headers_placeholder(l), w, cx)
-            });
+            sync_placeholders(
+                &[
+                    (&this.input_source, i18n::license::source_placeholder(l)),
+                    (
+                        &this.wv_device_input,
+                        i18n::license::wv_device_placeholder(l),
+                    ),
+                    (
+                        &this.pr_device_input,
+                        i18n::license::pr_device_placeholder(l),
+                    ),
+                ],
+                &[(&this.headers_input, i18n::common::headers_placeholder(l))],
+                w,
+                cx,
+            );
             cx.notify();
         });
 
@@ -221,17 +219,14 @@ impl LicenseView {
                 Some(i18n::license::err_empty_input(active_language(cx)).to_string());
             return cx.notify();
         }
-        let headers = match parse_headers_lines(&self.headers_input.read(cx).value()) {
-            Ok(h) => {
-                self.headers_error = None;
-                h
-            }
-            Err(err) => {
-                self.headers_error = Some(err);
-                self.options_open = true;
-                self.headers_input.focus_handle(cx).focus(window, cx);
-                return cx.notify();
-            }
+        let Some(headers) = parse_headers_or_focus(
+            &self.headers_input,
+            &mut self.headers_error,
+            &mut self.options_open,
+            window,
+            cx,
+        ) else {
+            return cx.notify();
         };
         let proxy = match cx.global::<SettingsGlobal>().0.validated_proxy() {
             Ok(p) => p,
@@ -286,57 +281,45 @@ impl LicenseView {
     fn render_provider_card(&self, system: DrmSystem, cx: &mut Context<Self>) -> AnyElement {
         let l = active_language(cx);
         let is_wv = system == DrmSystem::Widevine;
-        let (
-            card_id,
-            title,
-            switch_id,
-            paste_id,
-            browse_id,
-            url_label,
-            dev_label,
-            prompt,
-            enabled,
-            url_inp,
-            dev_inp,
-        ) = if is_wv {
-            (
-                "lic-wv-card",
-                "Widevine",
-                "lic-enable-wv",
-                "paste-license-wv-url-btn",
-                "lic-browse-wvd",
-                i18n::license::wv_url_label(l),
-                i18n::license::wv_device_label(l),
-                i18n::license::pick_wvd(l),
-                self.enable_widevine,
-                &self.wv_url_input,
-                &self.wv_device_input,
-            )
+        let spec = if is_wv {
+            ProviderCardSpec {
+                card_id: "lic-wv-card",
+                title: "Widevine",
+                switch_id: "lic-enable-wv",
+                paste_id: "paste-license-wv-url-btn",
+                browse_id: "lic-browse-wvd",
+                url_label: i18n::license::wv_url_label(l),
+                dev_label: i18n::license::wv_device_label(l),
+                prompt: i18n::license::pick_wvd(l),
+                enabled: self.enable_widevine,
+                url_inp: &self.wv_url_input,
+                dev_inp: &self.wv_device_input,
+            }
         } else {
-            (
-                "lic-pr-card",
-                "PlayReady",
-                "lic-enable-pr",
-                "paste-license-pr-url-btn",
-                "lic-browse-prd",
-                i18n::license::pr_url_label(l),
-                i18n::license::pr_device_label(l),
-                i18n::license::pick_prd(l),
-                self.enable_playready,
-                &self.pr_url_input,
-                &self.pr_device_input,
-            )
+            ProviderCardSpec {
+                card_id: "lic-pr-card",
+                title: "PlayReady",
+                switch_id: "lic-enable-pr",
+                paste_id: "paste-license-pr-url-btn",
+                browse_id: "lic-browse-prd",
+                url_label: i18n::license::pr_url_label(l),
+                dev_label: i18n::license::pr_device_label(l),
+                prompt: i18n::license::pick_prd(l),
+                enabled: self.enable_playready,
+                url_inp: &self.pr_url_input,
+                dev_inp: &self.pr_device_input,
+            }
         };
-        let (url_t, dev_t) = (url_inp.clone(), dev_inp.clone());
+        let (url_t, dev_t) = (spec.url_inp.clone(), spec.dev_inp.clone());
         let paste_btn = input_paste_button(
-            paste_id,
-            !enabled,
+            spec.paste_id,
+            !spec.enabled,
             cx,
             cx.listener(move |this, _, w, cx| this.paste_into(&url_t, w, cx)),
         );
 
         GroupBox::new()
-            .id(card_id)
+            .id(spec.card_id)
             .fill()
             .child(
                 col()
@@ -345,11 +328,11 @@ impl LicenseView {
                         row()
                             .justify_between()
                             .items_center()
-                            .child(card_title(title, cx))
+                            .child(card_title(spec.title, cx))
                             .child(
-                                Switch::new(switch_id)
-                                    .checked(enabled)
-                                    .accessibility_label(i18n::license::enable_a11y(l, title))
+                                Switch::new(spec.switch_id)
+                                    .checked(spec.enabled)
+                                    .accessibility_label(i18n::license::enable_a11y(l, spec.title))
                                     .on_change(cx.listener(move |this, v: &bool, _, cx| {
                                         if is_wv {
                                             this.enable_widevine = *v;
@@ -361,33 +344,33 @@ impl LicenseView {
                             ),
                     )
                     .child(labeled_field(
-                        url_label,
-                        Input::new(url_inp)
+                        spec.url_label,
+                        Input::new(spec.url_inp)
                             .small()
-                            .disabled(!enabled)
+                            .disabled(!spec.enabled)
                             .suffix(paste_btn),
                         cx,
                     ))
                     .child(labeled_field(
-                        dev_label,
+                        spec.dev_label,
                         h_flex()
                             .gap_2()
                             .child(
                                 div().flex_1().min_w_0().child(
-                                    Input::new(dev_inp)
-                                        .cleanable(enabled)
-                                        .disabled(!enabled)
+                                    Input::new(spec.dev_inp)
+                                        .cleanable(spec.enabled)
+                                        .disabled(!spec.enabled)
                                         .small(),
                                 ),
                             )
                             .child(
-                                Button::new(browse_id)
+                                Button::new(spec.browse_id)
                                     .outline()
                                     .small()
                                     .label(i18n::common::browse(l))
-                                    .disabled(!enabled)
+                                    .disabled(!spec.enabled)
                                     .on_click(cx.listener(move |_, _, w, cx| {
-                                        pick_into_input(prompt, dev_t.clone(), w, cx)
+                                        pick_into_input(spec.prompt, dev_t.clone(), w, cx)
                                     })),
                             ),
                         cx,
@@ -590,6 +573,20 @@ impl LicenseView {
     }
 }
 
+struct ProviderCardSpec<'a> {
+    card_id: &'static str,
+    title: &'static str,
+    switch_id: &'static str,
+    paste_id: &'static str,
+    browse_id: &'static str,
+    url_label: &'static str,
+    dev_label: &'static str,
+    prompt: &'static str,
+    enabled: bool,
+    url_inp: &'a Entity<InputState>,
+    dev_inp: &'a Entity<InputState>,
+}
+
 fn render_entry_row(
     row_ix: usize,
     sys: &'static str,
@@ -613,61 +610,26 @@ fn render_entry_row(
     };
     let hash = blake3::hash(value.as_bytes()).to_hex();
     let btn_id = SharedString::from(format!("{prefix}-{sys}-{}", &hash[..12]));
-    row()
-        .gap_2()
-        .items_center()
-        .justify_between()
-        .px_3()
-        .py_2()
-        .when(row_ix > 0, |el| {
-            el.border_t_1().border_color(cx.theme().border)
-        })
-        .child(
-            h_flex()
-                .gap_2()
-                .items_center()
-                .flex_1()
-                .min_w_0()
-                .child(
-                    div()
-                        .flex_shrink_0()
-                        .child(Tag::secondary().small().child(sys)),
-                )
-                .child(
-                    ellipsis_div(value.clone())
-                        .font_family(cx.theme().mono_font_family.clone())
-                        .map(|el| if is_key { el.text_sm() } else { el.text_xs() })
-                        .text_color(cx.theme().foreground),
-                ),
-        )
-        .child(
-            div()
-                .flex_shrink_0()
-                .child(copy_button(btn_id, value, a11y, notice, false)),
-        )
-        .into_any_element()
+    mono_entry_row(
+        row_ix,
+        Some((SharedString::from(sys), false)),
+        value.clone(),
+        !is_key,
+        copy_button(btn_id, value, a11y, notice, false).into_any_element(),
+        cx,
+    )
 }
 
 impl Render for LicenseView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let l = active_language(cx);
-        v_flex().size_full().flex_1().min_h_0().child(
-            v_flex()
-                .id("license-view-scroll")
-                .size_full()
-                .flex_1()
-                .min_h_0()
-                .overflow_y_scrollbar()
-                .p_6()
-                .gap_5()
-                .child(page_header(
-                    i18n::license::title(l),
-                    i18n::license::subtitle(l),
-                    None,
-                    cx,
-                ))
-                .child(self.render_form(window, cx))
-                .child(self.render_results(cx)),
+        scroll_page(
+            "license-view-scroll",
+            i18n::license::title(l),
+            i18n::license::subtitle(l),
+            None,
+            [self.render_form(window, cx), self.render_results(cx)],
+            cx,
         )
     }
 }
@@ -903,6 +865,38 @@ async fn fetch_widevine_keys(
         .collect())
 }
 
+async fn load_playready_cdm(req: &LicenseRequest) -> Result<(playready::Cdm, Url), String> {
+    load_cdm(
+        "PlayReady",
+        ".prd",
+        req.playready_device.as_deref(),
+        req.playready_url.as_deref(),
+        |p| {
+            playready::Device::from_prd(&p)
+                .map(playready::Cdm::from_device)
+                .map_err(|e| format!("Failed to load PlayReady device (.prd): {e}"))
+        },
+    )
+    .await
+}
+
+async fn load_widevine_cdm(req: &LicenseRequest) -> Result<(widevine::Cdm, Url), String> {
+    load_cdm(
+        "Widevine",
+        ".wvd",
+        req.widevine_device.as_deref(),
+        req.widevine_url.as_deref(),
+        |p| {
+            let f = File::open(&p)
+                .map_err(|e| format!("Failed to open Widevine device (.wvd): {e}"))?;
+            widevine::Device::read_wvd(f)
+                .map(widevine::Cdm::new)
+                .map_err(|e| format!("Failed to load Widevine device (.wvd): {e}"))
+        },
+    )
+    .await
+}
+
 async fn request_license_keys(req: LicenseRequest) -> Result<LicenseResponse, String> {
     let client = build_http_client(
         &req.headers,
@@ -932,22 +926,7 @@ async fn request_license_keys(req: LicenseRequest) -> Result<LicenseResponse, St
                 }
                 let (cdm, url) = match &pr {
                     Some(c) => c,
-                    None => pr.insert(
-                        load_cdm(
-                            "PlayReady",
-                            ".prd",
-                            req.playready_device.as_deref(),
-                            req.playready_url.as_deref(),
-                            |p| {
-                                playready::Device::from_prd(&p)
-                                    .map(playready::Cdm::from_device)
-                                    .map_err(|e| {
-                                        format!("Failed to load PlayReady device (.prd): {e}")
-                                    })
-                            },
-                        )
-                        .await?,
-                    ),
+                    None => pr.insert(load_playready_cdm(&req).await?),
                 };
                 fetch_playready_keys(&client, cdm, url, &bytes).await?
             }
@@ -958,25 +937,7 @@ async fn request_license_keys(req: LicenseRequest) -> Result<LicenseResponse, St
                 }
                 let (cdm, url) = match &wv {
                     Some(c) => c,
-                    None => wv.insert(
-                        load_cdm(
-                            "Widevine",
-                            ".wvd",
-                            req.widevine_device.as_deref(),
-                            req.widevine_url.as_deref(),
-                            |p| {
-                                let f = File::open(&p).map_err(|e| {
-                                    format!("Failed to open Widevine device (.wvd): {e}")
-                                })?;
-                                widevine::Device::read_wvd(f)
-                                    .map(widevine::Cdm::new)
-                                    .map_err(|e| {
-                                        format!("Failed to load Widevine device (.wvd): {e}")
-                                    })
-                            },
-                        )
-                        .await?,
-                    ),
+                    None => wv.insert(load_widevine_cdm(&req).await?),
                 };
                 fetch_widevine_keys(&client, cdm, url, &bytes).await?
             }

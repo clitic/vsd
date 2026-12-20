@@ -37,6 +37,7 @@ use vsd::{
     tokio_util::sync::CancellationToken,
 };
 
+use super::list_row;
 use crate::{
     core::{
         non_empty_path, non_empty_str,
@@ -170,37 +171,39 @@ impl CaptureView {
 
         cx.spawn_in(window, async move |this, cx| {
             while let Some(ev) = rx.recv().await {
-                let keep = this.update_in(cx, |this, _, cx| match ev {
-                    CaptureEvent::Started => {
-                        this.capturing = true;
-                        cx.notify();
-                        true
-                    }
-                    CaptureEvent::RequestCaptured(req) => {
-                        upsert_captured_request(&mut this.captured_requests, req);
-                        cx.notify();
-                        true
-                    }
-                    CaptureEvent::Error(err) => {
-                        this.status_error = Some(err);
-                        this.capturing = false;
-                        this.active_session = None;
-                        cx.notify();
-                        false
-                    }
-                    CaptureEvent::Stopped => {
-                        this.capturing = false;
-                        this.active_session = None;
-                        cx.notify();
-                        false
-                    }
-                });
+                let keep = this.update_in(cx, |this, _, cx| this.handle_capture_event(ev, cx));
                 if !matches!(keep, Ok(true)) {
                     break;
                 }
             }
         })
         .detach();
+    }
+
+    fn handle_capture_event(&mut self, ev: CaptureEvent, cx: &mut Context<Self>) -> bool {
+        let keep = match ev {
+            CaptureEvent::Started => {
+                self.capturing = true;
+                true
+            }
+            CaptureEvent::RequestCaptured(req) => {
+                upsert_captured_request(&mut self.captured_requests, req);
+                true
+            }
+            CaptureEvent::Error(err) => {
+                self.status_error = Some(err);
+                self.capturing = false;
+                self.active_session = None;
+                false
+            }
+            CaptureEvent::Stopped => {
+                self.capturing = false;
+                self.active_session = None;
+                false
+            }
+        };
+        cx.notify();
+        keep
     }
 
     fn stop_capture(&mut self, cx: &mut Context<Self>) {
@@ -322,6 +325,98 @@ impl CaptureView {
             .into_any_element()
     }
 
+    fn render_request_row(
+        &self,
+        ix: usize,
+        req: &CapturedRequest,
+        cookies_file: Option<&Path>,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let l = active_language(cx);
+        let (id, href) = (req.id, req.url.clone());
+        let event = CaptureToSaveEvent {
+            url: req.url.clone(),
+            headers: req.headers.clone(),
+            cookies_netscape: (!req.captured_cookies_netscape.is_empty())
+                .then(|| req.captured_cookies_netscape.clone()),
+            cookies_file: cookies_file.map(Path::to_path_buf),
+        };
+        list_row(ix, cx)
+            .id(("cap-row", id))
+            .gap_3()
+            .bg(cx.theme().background)
+            .hover(|s| s.bg(cx.theme().list_hover))
+            .child(
+                v_flex()
+                    .flex_1()
+                    .min_w_0()
+                    .gap_1()
+                    .child(
+                        div()
+                            .id(("cap-link", id))
+                            .w_full()
+                            .min_w_0()
+                            .text_sm()
+                            .font_medium()
+                            .text_color(cx.theme().foreground)
+                            .cursor_pointer()
+                            .hover(|s| s.text_color(cx.theme().link))
+                            .on_click(move |_, _, cx| cx.open_url(&href))
+                            .child(req.url.clone()),
+                    )
+                    .child(
+                        h_flex()
+                            .items_center()
+                            .gap_1p5()
+                            .flex_wrap()
+                            .child(Tag::secondary().small().child(req.method.clone()))
+                            .child(Tag::secondary().small().child(req.resource_type.clone()))
+                            .child(
+                                Tag::secondary()
+                                    .small()
+                                    .child(i18n::capture::headers_tag(l, req.headers.len())),
+                            )
+                            .when(req.post_data.is_some(), |el| {
+                                el.child(
+                                    Tag::secondary().small().child(i18n::capture::post_body(l)),
+                                )
+                            })
+                            .when(req.cookie_count > 0, |el| {
+                                el.child(
+                                    Tag::secondary()
+                                        .small()
+                                        .child(i18n::capture::cookies_tag(l, req.cookie_count)),
+                                )
+                            }),
+                    ),
+            )
+            .child(
+                h_flex()
+                    .flex_shrink_0()
+                    .items_center()
+                    .gap_1()
+                    .child(
+                        icon_button(
+                            ("cap-dl", id),
+                            LucideIcon::Download,
+                            i18n::capture::send_to_save_a11y(l),
+                        )
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            this.stop_capture(cx);
+                            cx.emit(event.clone());
+                        })),
+                    )
+                    .child(copy_button(
+                        ("cap-copy-curl", id),
+                        req.curl_command.clone(),
+                        i18n::capture::copy_curl_a11y(l),
+                        i18n::capture::copied_curl,
+                        true,
+                    )),
+            )
+            .into_any_element()
+    }
+
     fn render_results(&self, cx: &mut Context<Self>) -> AnyElement {
         let l = active_language(cx);
         let cookies_file = self.cookies.valid_path();
@@ -355,111 +450,13 @@ impl CaptureView {
                     ),
             );
 
-        let rows: Vec<AnyElement> =
-            self.captured_requests
-                .iter()
-                .rev()
-                .enumerate()
-                .map(|(ix, req)| {
-                    let (id, href, fwd_url, fwd_headers, fwd_cookies, fwd_file) = (
-                        req.id,
-                        req.url.clone(),
-                        req.url.clone(),
-                        req.headers.clone(),
-                        req.captured_cookies_netscape.clone(),
-                        cookies_file.clone(),
-                    );
-                    row()
-                        .id(("cap-row", id))
-                        .items_center()
-                        .justify_between()
-                        .gap_3()
-                        .px_3()
-                        .py_2()
-                        .when(ix > 0, |el| el.border_t_1().border_color(cx.theme().border))
-                        .bg(cx.theme().background)
-                        .hover(|s| s.bg(cx.theme().list_hover))
-                        .child(
-                            v_flex()
-                                .flex_1()
-                                .min_w_0()
-                                .gap_1()
-                                .child(
-                                    div()
-                                        .id(("cap-link", id))
-                                        .w_full()
-                                        .min_w_0()
-                                        .text_sm()
-                                        .font_medium()
-                                        .text_color(cx.theme().foreground)
-                                        .cursor_pointer()
-                                        .hover(|s| s.text_color(cx.theme().link))
-                                        .on_click(move |_, _, cx| cx.open_url(&href))
-                                        .child(req.url.clone()),
-                                )
-                                .child(
-                                    h_flex()
-                                        .items_center()
-                                        .gap_1p5()
-                                        .flex_wrap()
-                                        .child(Tag::secondary().small().child(req.method.clone()))
-                                        .child(
-                                            Tag::secondary()
-                                                .small()
-                                                .child(req.resource_type.clone()),
-                                        )
-                                        .child(Tag::secondary().small().child(
-                                            i18n::capture::headers_tag(l, req.headers.len()),
-                                        ))
-                                        .when(req.post_data.is_some(), |el| {
-                                            el.child(
-                                                Tag::secondary()
-                                                    .small()
-                                                    .child(i18n::capture::post_body(l)),
-                                            )
-                                        })
-                                        .when(req.cookie_count > 0, |el| {
-                                            el.child(Tag::secondary().small().child(
-                                                i18n::capture::cookies_tag(l, req.cookie_count),
-                                            ))
-                                        }),
-                                ),
-                        )
-                        .child(
-                            h_flex()
-                                .flex_shrink_0()
-                                .items_center()
-                                .gap_1()
-                                .child(
-                                    icon_button(
-                                        ("cap-dl", id),
-                                        LucideIcon::Download,
-                                        i18n::capture::send_to_save_a11y(l),
-                                    )
-                                    .on_click(cx.listener(
-                                        move |this, _, _, cx| {
-                                            this.stop_capture(cx);
-                                            cx.emit(CaptureToSaveEvent {
-                                                url: fwd_url.clone(),
-                                                headers: fwd_headers.clone(),
-                                                cookies_netscape: (!fwd_cookies.is_empty())
-                                                    .then(|| fwd_cookies.clone()),
-                                                cookies_file: fwd_file.clone(),
-                                            });
-                                        },
-                                    )),
-                                )
-                                .child(copy_button(
-                                    ("cap-copy-curl", id),
-                                    req.curl_command.clone(),
-                                    i18n::capture::copy_curl_a11y(l),
-                                    i18n::capture::copied_curl,
-                                    true,
-                                )),
-                        )
-                        .into_any_element()
-                })
-                .collect();
+        let rows: Vec<AnyElement> = self
+            .captured_requests
+            .iter()
+            .rev()
+            .enumerate()
+            .map(|(ix, req)| self.render_request_row(ix, req, cookies_file.as_deref(), cx))
+            .collect();
 
         let card = if rows.is_empty() {
             GroupBox::new()

@@ -1,8 +1,8 @@
 use std::path::PathBuf;
 
 use gpui_kit::{
-    AnyElement, App, AppContext as _, Context, Entity, InteractiveElement as _, IntoElement,
-    ParentElement, Render, SharedString, Styled, Subscription, Window,
+    AnyElement, App, AppContext as _, Context, Entity, IntoElement, ParentElement, Render,
+    SharedString, Styled, Subscription, Window,
     assets::IconName as LucideIcon,
     component::{
         ActiveTheme as _, Disableable as _, Icon, Side, Sizable as _, StyledExt as _,
@@ -12,7 +12,6 @@ use gpui_kit::{
         input::{Input, InputEvent, InputState, NumberInput, TextareaState},
         menu::{DropdownMenu as _, PopupMenuItem},
         notification::Notification,
-        scroll::ScrollableElement as _,
         v_flex,
     },
     div,
@@ -20,6 +19,7 @@ use gpui_kit::{
     px,
 };
 
+use super::{scroll_page, sync_placeholders};
 use crate::{
     core::{
         http::{format_headers_lines, parse_headers_lines},
@@ -31,8 +31,16 @@ use crate::{
         },
     },
     i18n::{self, Language},
-    ui::{error_alert, grouped_card, multiline_textarea, new_input, page_header, pick_path, row},
+    ui::{error_alert, grouped_card, multiline_textarea, new_input, pick_path, row},
 };
+
+const NO_AFTER: Option<fn(&mut App)> = None;
+
+fn clamp_u8(raw: &str, min_f: f64, max_f: f64) -> Option<u8> {
+    raw.parse::<f64>()
+        .ok()
+        .map(|v| v.round().clamp(min_f, max_f) as u8)
+}
 
 pub struct SettingsView {
     default_settings: AppSettings,
@@ -306,19 +314,14 @@ impl SettingsView {
         subs.push(
             cx.subscribe_in(&inp, window, move |_, i, ev: &InputEvent, w, cx| match ev {
                 InputEvent::Change => {
-                    if let Ok(v) = i.read(cx).value().trim().parse::<f64>() {
-                        let _ = update_and_save_settings(cx, |s| {
-                            set(s, v.round().clamp(min_f, max_f) as u8)
-                        });
+                    if let Some(v) = clamp_u8(i.read(cx).value().trim(), min_f, max_f) {
+                        let _ = update_and_save_settings(cx, |s| set(s, v));
                     }
                 }
                 InputEvent::Blur => {
                     let raw = i.read(cx).value().trim().to_string();
-                    let clamped = raw
-                        .parse::<f64>()
-                        .unwrap_or_else(|_| f64::from(get(&cx.global::<SettingsGlobal>().0)))
-                        .round()
-                        .clamp(min_f, max_f) as u8;
+                    let clamped = clamp_u8(&raw, min_f, max_f)
+                        .unwrap_or_else(|| get(&cx.global::<SettingsGlobal>().0).clamp(min, max));
                     if raw != clamped.to_string() {
                         i.update(cx, |inp, cx| inp.set_value(clamped.to_string(), w, cx));
                     }
@@ -331,34 +334,297 @@ impl SettingsView {
     }
 
     fn sync_placeholders(&self, l: Language, w: &mut Window, cx: &mut App) {
-        for (inp, ph) in [
-            (
-                &self.download_dir_input,
-                i18n::settings::download_dir_placeholder(l),
-            ),
-            (
-                &self.ffmpeg_path_input,
-                i18n::settings::ffmpeg_placeholder(l),
-            ),
-            (&self.proxy_input, i18n::settings::proxy_placeholder(l)),
-            (
-                &self.widevine_device_input,
-                i18n::settings::wvd_placeholder(l),
-            ),
-            (
-                &self.playready_device_input,
-                i18n::settings::prd_placeholder(l),
-            ),
-            (
-                &self.default_cookies_input,
-                i18n::common::cookies_path_placeholder(l),
-            ),
-        ] {
-            inp.update(cx, |s, cx| s.set_placeholder(ph, w, cx));
+        sync_placeholders(
+            &[
+                (
+                    &self.download_dir_input,
+                    i18n::settings::download_dir_placeholder(l),
+                ),
+                (
+                    &self.ffmpeg_path_input,
+                    i18n::settings::ffmpeg_placeholder(l),
+                ),
+                (&self.proxy_input, i18n::settings::proxy_placeholder(l)),
+                (
+                    &self.widevine_device_input,
+                    i18n::settings::wvd_placeholder(l),
+                ),
+                (
+                    &self.playready_device_input,
+                    i18n::settings::prd_placeholder(l),
+                ),
+                (
+                    &self.default_cookies_input,
+                    i18n::common::cookies_path_placeholder(l),
+                ),
+            ],
+            &[(
+                &self.default_headers_input,
+                i18n::common::headers_placeholder(l),
+            )],
+            w,
+            cx,
+        );
+    }
+
+    fn ffmpeg_desc(&self, l: Language) -> &'static str {
+        if self.custom_ffmpeg_missing {
+            if self.auto_ffmpeg_path.is_some() {
+                i18n::settings::ffmpeg_desc_fallback(l)
+            } else {
+                i18n::settings::ffmpeg_desc_missing(l)
+            }
+        } else {
+            i18n::settings::ffmpeg_desc_default(l)
         }
-        self.default_headers_input.update(cx, |s, cx| {
-            s.set_placeholder(i18n::common::headers_placeholder(l), w, cx)
+    }
+
+    fn render_general_card(&self, l: Language, cx: &App) -> AnyElement {
+        let lang_ctrl = div()
+            .w(px(160.))
+            .child(
+                Button::new("settings-language-select")
+                    .outline()
+                    .small()
+                    .w_full()
+                    .label(l.display_name())
+                    .dropdown_caret(true)
+                    .accessibility_label(i18n::settings::language_title(l))
+                    .dropdown_menu(move |mut menu, _, _| {
+                        menu = menu.min_w(px(160.)).check_side(Side::Right);
+                        for opt in Language::ALL {
+                            menu = menu.item(
+                                PopupMenuItem::new(opt.display_name())
+                                    .checked(opt == l)
+                                    .on_click(move |_, _, cx| {
+                                        let _ = update_and_save_settings(cx, |s| s.language = opt);
+                                    }),
+                            );
+                        }
+                        menu
+                    }),
+            )
+            .into_any_element();
+        grouped_card(
+            Some(i18n::settings::group_general(l)),
+            vec![setting_row(
+                LucideIcon::Languages,
+                i18n::settings::language_title(l),
+                i18n::settings::language_desc(l),
+                None,
+                false,
+                lang_ctrl,
+                cx,
+            )],
+            cx,
+        )
+    }
+
+    fn render_storage_card(&self, l: Language, cx: &mut Context<Self>) -> AnyElement {
+        let weak = cx.entity().downgrade();
+        grouped_card(
+            Some(i18n::settings::group_storage(l)),
+            vec![
+                setting_row(
+                    LucideIcon::Database,
+                    i18n::settings::data_dir_title(l),
+                    i18n::settings::data_dir_desc(l),
+                    None,
+                    false,
+                    control_box(
+                        Input::new(&self.data_dir_input)
+                            .readonly(true)
+                            .small()
+                            .suffix(open_dir_btn(
+                                "settings-open-data-dir",
+                                i18n::settings::open_data_dir_a11y(l),
+                                |_| data_dir_path(),
+                            )),
+                        None,
+                    ),
+                    cx,
+                ),
+                setting_row(
+                    LucideIcon::HardDrive,
+                    i18n::settings::download_dir_title(l),
+                    i18n::settings::download_dir_desc(l),
+                    None,
+                    false,
+                    browse_control(
+                        ("download-dir", i18n::settings::pick_download_dir(l), true),
+                        &self.download_dir_input,
+                        |s, p| s.download_dir = p,
+                        Some(open_dir_btn(
+                            "settings-open-download-dir",
+                            i18n::settings::open_download_dir_a11y(l),
+                            |cx| cx.global::<SettingsGlobal>().0.effective_download_dir(),
+                        )),
+                        NO_AFTER,
+                        cx,
+                    ),
+                    cx,
+                ),
+                setting_row(
+                    LucideIcon::Clapperboard,
+                    i18n::settings::ffmpeg_title(l),
+                    self.ffmpeg_desc(l),
+                    None,
+                    false,
+                    browse_control(
+                        ("ffmpeg-path", i18n::settings::pick_ffmpeg(l), false),
+                        &self.ffmpeg_path_input,
+                        |s, p| s.ffmpeg_path = Some(p),
+                        None,
+                        Some(move |cx: &mut App| {
+                            let _ = weak.update(cx, |this, cx| {
+                                this.refresh_ffmpeg_status(cx);
+                                cx.notify();
+                            });
+                        }),
+                        cx,
+                    ),
+                    cx,
+                ),
+            ],
+            cx,
+        )
+    }
+
+    fn render_engine_card(&self, l: Language, cx: &App) -> AnyElement {
+        let rows = [
+            (
+                LucideIcon::Layers,
+                i18n::settings::concurrent_title(l),
+                i18n::settings::concurrent_desc(l),
+                &self.max_concurrent_input,
+            ),
+            (
+                LucideIcon::Gauge,
+                i18n::settings::threads_title(l),
+                i18n::settings::threads_desc(l),
+                &self.threads_input,
+            ),
+            (
+                LucideIcon::RefreshCw,
+                i18n::settings::retries_title(l),
+                i18n::settings::retries_desc(l),
+                &self.retries_input,
+            ),
+        ]
+        .into_iter()
+        .map(|(ic, t, d, inp)| {
+            setting_row(
+                ic,
+                t,
+                d,
+                None,
+                false,
+                div()
+                    .w(px(140.))
+                    .child(NumberInput::new(inp).small())
+                    .into_any_element(),
+                cx,
+            )
+        })
+        .collect();
+        grouped_card(Some(i18n::settings::group_engine(l)), rows, cx)
+    }
+
+    fn render_network_card(&self, l: Language, window: &Window, cx: &App) -> AnyElement {
+        let headers_alert = self.headers_error.as_ref().map(|e| {
+            div()
+                .pt_1p5()
+                .child(error_alert("settings-headers-error", e.clone()))
+                .into_any_element()
         });
+        grouped_card(
+            Some(i18n::settings::group_network(l)),
+            vec![
+                setting_row(
+                    LucideIcon::Globe,
+                    i18n::settings::proxy_title(l),
+                    i18n::settings::proxy_desc(l),
+                    None,
+                    false,
+                    control_box(Input::new(&self.proxy_input).cleanable(true).small(), None),
+                    cx,
+                ),
+                setting_row(
+                    LucideIcon::Cookie,
+                    i18n::common::cookies_file(l),
+                    i18n::settings::cookies_desc(l),
+                    None,
+                    false,
+                    browse_control(
+                        (
+                            "default-cookies",
+                            i18n::common::pick_cookies_prompt(l),
+                            false,
+                        ),
+                        &self.default_cookies_input,
+                        |s, p| s.cookies_path = Some(p),
+                        None,
+                        NO_AFTER,
+                        cx,
+                    ),
+                    cx,
+                ),
+                setting_row(
+                    LucideIcon::List,
+                    i18n::common::http_headers(l),
+                    i18n::settings::headers_desc(l),
+                    headers_alert,
+                    true,
+                    control_box(
+                        multiline_textarea(&self.default_headers_input, false, window, cx),
+                        None,
+                    ),
+                    cx,
+                ),
+            ],
+            cx,
+        )
+    }
+
+    fn render_drm_card(&self, l: Language, cx: &App) -> AnyElement {
+        grouped_card(
+            Some(i18n::settings::group_drm(l)),
+            vec![
+                setting_row(
+                    LucideIcon::KeyRound,
+                    i18n::settings::wvd_title(l),
+                    i18n::settings::wvd_desc(l),
+                    None,
+                    false,
+                    browse_control(
+                        ("wvd-device", i18n::settings::pick_wvd(l), false),
+                        &self.widevine_device_input,
+                        |s, p| s.widevine_device = Some(p),
+                        None,
+                        NO_AFTER,
+                        cx,
+                    ),
+                    cx,
+                ),
+                setting_row(
+                    LucideIcon::KeyRound,
+                    i18n::settings::prd_title(l),
+                    i18n::settings::prd_desc(l),
+                    None,
+                    false,
+                    browse_control(
+                        ("prd-device", i18n::settings::pick_prd(l), false),
+                        &self.playready_device_input,
+                        |s, p| s.playready_device = Some(p),
+                        None,
+                        NO_AFTER,
+                        cx,
+                    ),
+                    cx,
+                ),
+            ],
+            cx,
+        )
     }
 
     fn refresh_ffmpeg_status(&mut self, cx: &App) {
@@ -548,274 +814,19 @@ impl Render for SettingsView {
             .on_click(cx.listener(|this, _, w, cx| this.reset_to_defaults(w, cx)))
             .into_any_element();
 
-        let lang_ctrl = div()
-            .w(px(160.))
-            .child(
-                Button::new("settings-language-select")
-                    .outline()
-                    .small()
-                    .w_full()
-                    .label(l.display_name())
-                    .dropdown_caret(true)
-                    .accessibility_label(i18n::settings::language_title(l))
-                    .dropdown_menu(move |mut menu, _, _| {
-                        menu = menu.min_w(px(160.)).check_side(Side::Right);
-                        for opt in Language::ALL {
-                            menu = menu.item(
-                                PopupMenuItem::new(opt.display_name())
-                                    .checked(opt == l)
-                                    .on_click(move |_, _, cx| {
-                                        let _ = update_and_save_settings(cx, |s| s.language = opt);
-                                    }),
-                            );
-                        }
-                        menu
-                    }),
-            )
-            .into_any_element();
-
-        let ffmpeg_desc = if self.custom_ffmpeg_missing {
-            if self.auto_ffmpeg_path.is_some() {
-                i18n::settings::ffmpeg_desc_fallback(l)
-            } else {
-                i18n::settings::ffmpeg_desc_missing(l)
-            }
-        } else {
-            i18n::settings::ffmpeg_desc_default(l)
-        };
-        let weak = cx.entity().downgrade();
-        let engine_rows = [
-            (
-                LucideIcon::Layers,
-                i18n::settings::concurrent_title(l),
-                i18n::settings::concurrent_desc(l),
-                &self.max_concurrent_input,
-            ),
-            (
-                LucideIcon::Gauge,
-                i18n::settings::threads_title(l),
-                i18n::settings::threads_desc(l),
-                &self.threads_input,
-            ),
-            (
-                LucideIcon::RefreshCw,
-                i18n::settings::retries_title(l),
-                i18n::settings::retries_desc(l),
-                &self.retries_input,
-            ),
-        ]
-        .into_iter()
-        .map(|(ic, t, d, inp)| {
-            setting_row(
-                ic,
-                t,
-                d,
-                None,
-                false,
-                div()
-                    .w(px(140.))
-                    .child(NumberInput::new(inp).small())
-                    .into_any_element(),
-                cx,
-            )
-        })
-        .collect();
-
-        let headers_alert = self.headers_error.as_ref().map(|e| {
-            div()
-                .pt_1p5()
-                .child(error_alert("settings-headers-error", e.clone()))
-                .into_any_element()
-        });
-        let no_after = None::<fn(&mut App)>;
-
-        v_flex().size_full().flex_1().min_h_0().child(
-            v_flex()
-                .id("settings-view-scroll")
-                .size_full()
-                .flex_1()
-                .min_h_0()
-                .overflow_y_scrollbar()
-                .p_6()
-                .gap_5()
-                .child(page_header(
-                    i18n::settings::page_title(l),
-                    i18n::settings::page_subtitle(l),
-                    Some(reset_btn),
-                    cx,
-                ))
-                .child(grouped_card(
-                    Some(i18n::settings::group_general(l)),
-                    vec![setting_row(
-                        LucideIcon::Languages,
-                        i18n::settings::language_title(l),
-                        i18n::settings::language_desc(l),
-                        None,
-                        false,
-                        lang_ctrl,
-                        cx,
-                    )],
-                    cx,
-                ))
-                .child(grouped_card(
-                    Some(i18n::settings::group_storage(l)),
-                    vec![
-                        setting_row(
-                            LucideIcon::Database,
-                            i18n::settings::data_dir_title(l),
-                            i18n::settings::data_dir_desc(l),
-                            None,
-                            false,
-                            control_box(
-                                Input::new(&self.data_dir_input)
-                                    .readonly(true)
-                                    .small()
-                                    .suffix(open_dir_btn(
-                                        "settings-open-data-dir",
-                                        i18n::settings::open_data_dir_a11y(l),
-                                        |_| data_dir_path(),
-                                    )),
-                                None,
-                            ),
-                            cx,
-                        ),
-                        setting_row(
-                            LucideIcon::HardDrive,
-                            i18n::settings::download_dir_title(l),
-                            i18n::settings::download_dir_desc(l),
-                            None,
-                            false,
-                            browse_control(
-                                ("download-dir", i18n::settings::pick_download_dir(l), true),
-                                &self.download_dir_input,
-                                |s, p| s.download_dir = p,
-                                Some(open_dir_btn(
-                                    "settings-open-download-dir",
-                                    i18n::settings::open_download_dir_a11y(l),
-                                    |cx| cx.global::<SettingsGlobal>().0.effective_download_dir(),
-                                )),
-                                no_after,
-                                cx,
-                            ),
-                            cx,
-                        ),
-                        setting_row(
-                            LucideIcon::Clapperboard,
-                            i18n::settings::ffmpeg_title(l),
-                            ffmpeg_desc,
-                            None,
-                            false,
-                            browse_control(
-                                ("ffmpeg-path", i18n::settings::pick_ffmpeg(l), false),
-                                &self.ffmpeg_path_input,
-                                |s, p| s.ffmpeg_path = Some(p),
-                                None,
-                                Some(move |cx: &mut App| {
-                                    let _ = weak.update(cx, |this, cx| {
-                                        this.refresh_ffmpeg_status(cx);
-                                        cx.notify();
-                                    });
-                                }),
-                                cx,
-                            ),
-                            cx,
-                        ),
-                    ],
-                    cx,
-                ))
-                .child(grouped_card(
-                    Some(i18n::settings::group_engine(l)),
-                    engine_rows,
-                    cx,
-                ))
-                .child(grouped_card(
-                    Some(i18n::settings::group_network(l)),
-                    vec![
-                        setting_row(
-                            LucideIcon::Globe,
-                            i18n::settings::proxy_title(l),
-                            i18n::settings::proxy_desc(l),
-                            None,
-                            false,
-                            control_box(
-                                Input::new(&self.proxy_input).cleanable(true).small(),
-                                None,
-                            ),
-                            cx,
-                        ),
-                        setting_row(
-                            LucideIcon::Cookie,
-                            i18n::common::cookies_file(l),
-                            i18n::settings::cookies_desc(l),
-                            None,
-                            false,
-                            browse_control(
-                                (
-                                    "default-cookies",
-                                    i18n::common::pick_cookies_prompt(l),
-                                    false,
-                                ),
-                                &self.default_cookies_input,
-                                |s, p| s.cookies_path = Some(p),
-                                None,
-                                no_after,
-                                cx,
-                            ),
-                            cx,
-                        ),
-                        setting_row(
-                            LucideIcon::List,
-                            i18n::common::http_headers(l),
-                            i18n::settings::headers_desc(l),
-                            headers_alert,
-                            true,
-                            control_box(
-                                multiline_textarea(&self.default_headers_input, false, window, cx),
-                                None,
-                            ),
-                            cx,
-                        ),
-                    ],
-                    cx,
-                ))
-                .child(grouped_card(
-                    Some(i18n::settings::group_drm(l)),
-                    vec![
-                        setting_row(
-                            LucideIcon::KeyRound,
-                            i18n::settings::wvd_title(l),
-                            i18n::settings::wvd_desc(l),
-                            None,
-                            false,
-                            browse_control(
-                                ("wvd-device", i18n::settings::pick_wvd(l), false),
-                                &self.widevine_device_input,
-                                |s, p| s.widevine_device = Some(p),
-                                None,
-                                no_after,
-                                cx,
-                            ),
-                            cx,
-                        ),
-                        setting_row(
-                            LucideIcon::KeyRound,
-                            i18n::settings::prd_title(l),
-                            i18n::settings::prd_desc(l),
-                            None,
-                            false,
-                            browse_control(
-                                ("prd-device", i18n::settings::pick_prd(l), false),
-                                &self.playready_device_input,
-                                |s, p| s.playready_device = Some(p),
-                                None,
-                                no_after,
-                                cx,
-                            ),
-                            cx,
-                        ),
-                    ],
-                    cx,
-                )),
+        scroll_page(
+            "settings-view-scroll",
+            i18n::settings::page_title(l),
+            i18n::settings::page_subtitle(l),
+            Some(reset_btn),
+            [
+                self.render_general_card(l, cx),
+                self.render_storage_card(l, cx),
+                self.render_engine_card(l, cx),
+                self.render_network_card(l, window, cx),
+                self.render_drm_card(l, cx),
+            ],
+            cx,
         )
     }
 }

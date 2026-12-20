@@ -25,11 +25,16 @@ use gpui_kit::{
 };
 use vsd::{playlist::MediaType, progress::Eta};
 
+use super::list_row;
 use crate::{
-    core::{format_bytes, settings::active_language, split_hms},
-    downloads::{
-        DownloadJobSnapshot, DownloadManager, DownloadStatus, StreamDownloadStatus,
-        StreamProgressSnapshot,
+    core::{
+        downloads::{
+            DownloadJobSnapshot, DownloadManager, DownloadStatus, StreamDownloadStatus,
+            StreamProgressSnapshot,
+        },
+        format_bytes,
+        settings::active_language,
+        split_hms,
     },
     i18n::{self, Language},
     ui::{
@@ -142,6 +147,229 @@ pub struct DownloadsView {
     snapshots: Vec<DownloadJobSnapshot>,
     filter_ix: usize,
     expanded_jobs: BTreeSet<u64>,
+}
+
+fn status_color(status: DownloadStatus, cx: &App) -> Hsla {
+    match status {
+        DownloadStatus::Muxing => cx.theme().info,
+        DownloadStatus::Paused | DownloadStatus::Pausing => cx.theme().warning,
+        DownloadStatus::Completed => cx.theme().success,
+        DownloadStatus::Failed => cx.theme().danger,
+        _ => cx.theme().primary,
+    }
+}
+
+fn render_stream_subprogress(job: &DownloadJobSnapshot, cx: &App) -> Option<AnyElement> {
+    if matches!(
+        job.status,
+        DownloadStatus::Muxing | DownloadStatus::Completed
+    ) {
+        return None;
+    }
+    let (ix, st) = focused_stream(job)?;
+    let (l, muted, fg) = (
+        active_language(cx),
+        cx.theme().muted_foreground,
+        cx.theme().foreground,
+    );
+    let total = job.streams.len();
+    let all_done = total > 1
+        && job
+            .streams
+            .iter()
+            .all(|s| s.status == StreamDownloadStatus::Completed);
+    let (icon, label, parts, pct, val, color) = if all_done {
+        (
+            LucideIcon::ListChecks,
+            i18n::downloads::all_streams_done(l, total),
+            None,
+            "100.0%".to_owned(),
+            100.0,
+            cx.theme().success,
+        )
+    } else {
+        let lbl = if total > 1 {
+            i18n::downloads::stream_item_label(l, ix + 1, total, &st.label)
+        } else {
+            st.label.clone()
+        };
+        let c = match st.status {
+            StreamDownloadStatus::Paused => cx.theme().warning,
+            StreamDownloadStatus::Completed => cx.theme().success,
+            StreamDownloadStatus::Failed => cx.theme().danger,
+            _ => cx.theme().primary,
+        };
+        (
+            media_icon(&st.media_type),
+            lbl,
+            (st.total_parts > 0).then(|| format!("{}/{}", st.downloaded_parts, st.total_parts)),
+            format!("{:.1}%", st.percent),
+            st.percent,
+            c,
+        )
+    };
+    Some(
+        col()
+            .gap_1()
+            .child(
+                row()
+                    .justify_between()
+                    .items_center()
+                    .gap_2()
+                    .child(
+                        h_flex()
+                            .flex_1()
+                            .min_w_0()
+                            .gap_1p5()
+                            .items_center()
+                            .child(Icon::new(icon).xsmall().text_color(muted))
+                            .child(ellipsis_div(label).text_xs().text_color(muted)),
+                    )
+                    .child(
+                        h_flex()
+                            .flex_shrink_0()
+                            .gap_3()
+                            .items_center()
+                            .when_some(parts, |el, p| {
+                                el.child(stat_item(LucideIcon::Layers, p, muted, muted))
+                            })
+                            .child(
+                                div()
+                                    .text_xs()
+                                    .font_medium()
+                                    .text_color(fg.opacity(0.85))
+                                    .child(pct),
+                            ),
+                    ),
+            )
+            .child(
+                Progress::new(("job-stream-subprog", job.id))
+                    .value(val)
+                    .color(color)
+                    .accessibility_label(i18n::downloads::stream_prog_a11y(l))
+                    .with_size(Size::XSmall),
+            )
+            .into_any_element(),
+    )
+}
+
+fn render_job_stats(job: &DownloadJobSnapshot, cx: &App) -> AnyElement {
+    let (muted, tc) = (
+        cx.theme().muted_foreground,
+        cx.theme().foreground.opacity(0.88),
+    );
+    let live = matches!(
+        job.status,
+        DownloadStatus::Queued | DownloadStatus::Downloading | DownloadStatus::Pausing
+    );
+    let dl_now = job.status == DownloadStatus::Downloading;
+    let size_text = if job.estimated_bytes > 0 && job.status != DownloadStatus::Completed {
+        format!(
+            "{} / {}",
+            format_bytes(job.downloaded_bytes),
+            format_bytes(job.estimated_bytes)
+        )
+    } else {
+        format_bytes(job.downloaded_bytes)
+    };
+    row()
+        .flex_wrap()
+        .gap_x_4()
+        .gap_y_1()
+        .items_center()
+        .child(stat_item(LucideIcon::HardDrive, size_text, muted, tc))
+        .when(live, |el| {
+            el.child(stat_item(
+                LucideIcon::Gauge,
+                format!(
+                    "{}/s",
+                    format_bytes(if dl_now {
+                        job.speed_bps.max(0.0) as usize
+                    } else {
+                        0
+                    })
+                ),
+                muted,
+                tc,
+            ))
+        })
+        .child(stat_item(
+            LucideIcon::Clock,
+            format_elapsed(job.elapsed_secs),
+            muted,
+            tc,
+        ))
+        .when(live, |el| {
+            el.child(stat_item(
+                LucideIcon::Hourglass,
+                format!("ETA {}", Eta(if dl_now { job.eta_seconds } else { 0 })),
+                muted,
+                tc,
+            ))
+        })
+        .into_any_element()
+}
+
+fn render_job_stream_row(ix: usize, st: &StreamProgressSnapshot, cx: &App) -> AnyElement {
+    let (l, muted, fg) = (
+        active_language(cx),
+        cx.theme().muted_foreground,
+        cx.theme().foreground,
+    );
+    list_row(ix, cx)
+        .child(
+            h_flex()
+                .flex_1()
+                .min_w_0()
+                .gap_2()
+                .items_center()
+                .when(st.status == StreamDownloadStatus::Failed, |el| {
+                    el.child(
+                        div().flex_shrink_0().child(
+                            Tag::danger()
+                                .small()
+                                .child(i18n::downloads::stream_failed(l)),
+                        ),
+                    )
+                })
+                .child(
+                    Icon::new(media_icon(&st.media_type))
+                        .xsmall()
+                        .text_color(muted),
+                )
+                .child(
+                    ellipsis_div(st.label.clone())
+                        .text_xs()
+                        .font_medium()
+                        .text_color(fg),
+                ),
+        )
+        .child(
+            h_flex()
+                .flex_shrink_0()
+                .gap_3()
+                .items_center()
+                .child(stat_item(
+                    LucideIcon::HardDrive,
+                    format_bytes(st.downloaded_bytes),
+                    muted,
+                    muted,
+                ))
+                .child(stat_item(
+                    LucideIcon::Layers,
+                    format!("{}/{}", st.downloaded_parts, st.total_parts),
+                    muted,
+                    muted,
+                ))
+                .child(
+                    div()
+                        .text_xs()
+                        .font_medium()
+                        .text_color(fg.opacity(0.85))
+                        .child(format!("{:.1}%", st.percent)),
+                ),
+        )
+        .into_any_element()
 }
 
 impl DownloadsView {
@@ -353,13 +581,6 @@ impl DownloadsView {
             cx.theme().muted_foreground,
             cx.theme().foreground,
         );
-        let overall_color = match job.status {
-            DownloadStatus::Muxing => cx.theme().info,
-            DownloadStatus::Paused | DownloadStatus::Pausing => cx.theme().warning,
-            DownloadStatus::Completed => cx.theme().success,
-            DownloadStatus::Failed => cx.theme().danger,
-            _ => cx.theme().primary,
-        };
         let overall_icon = match job.status {
             DownloadStatus::Completed => LucideIcon::CircleCheck,
             DownloadStatus::Muxing => LucideIcon::Clapperboard,
@@ -405,106 +626,19 @@ impl DownloadsView {
                 Progress::new(("job-overall-prog", id))
                     .value(job.overall_percent)
                     .loading(muxing)
-                    .color(overall_color)
+                    .color(status_color(job.status, cx))
                     .accessibility_label(i18n::downloads::overall_prog_a11y(l))
                     .small(),
             );
 
-        let sub = (!matches!(
-            job.status,
-            DownloadStatus::Muxing | DownloadStatus::Completed
-        ))
-        .then(|| {
-            focused_stream(job).map(|(ix, st)| {
-                let total = job.streams.len();
-                let all_done = total > 1
-                    && job
-                        .streams
-                        .iter()
-                        .all(|s| s.status == StreamDownloadStatus::Completed);
-                let (icon, label, parts, pct, val, color) = if all_done {
-                    (
-                        LucideIcon::ListChecks,
-                        i18n::downloads::all_streams_done(l, total),
-                        None,
-                        "100.0%".to_owned(),
-                        100.0,
-                        cx.theme().success,
-                    )
-                } else {
-                    let lbl = if total > 1 {
-                        i18n::downloads::stream_item_label(l, ix + 1, total, &st.label)
-                    } else {
-                        st.label.clone()
-                    };
-                    let c = match st.status {
-                        StreamDownloadStatus::Paused => cx.theme().warning,
-                        StreamDownloadStatus::Completed => cx.theme().success,
-                        StreamDownloadStatus::Failed => cx.theme().danger,
-                        _ => cx.theme().primary,
-                    };
-                    (
-                        media_icon(&st.media_type),
-                        lbl,
-                        (st.total_parts > 0)
-                            .then(|| format!("{}/{}", st.downloaded_parts, st.total_parts)),
-                        format!("{:.1}%", st.percent),
-                        st.percent,
-                        c,
-                    )
-                };
-                col()
-                    .gap_1()
-                    .child(
-                        row()
-                            .justify_between()
-                            .items_center()
-                            .gap_2()
-                            .child(
-                                h_flex()
-                                    .flex_1()
-                                    .min_w_0()
-                                    .gap_1p5()
-                                    .items_center()
-                                    .child(Icon::new(icon).xsmall().text_color(muted))
-                                    .child(ellipsis_div(label).text_xs().text_color(muted)),
-                            )
-                            .child(
-                                h_flex()
-                                    .flex_shrink_0()
-                                    .gap_3()
-                                    .items_center()
-                                    .when_some(parts, |el, p| {
-                                        el.child(stat_item(LucideIcon::Layers, p, muted, muted))
-                                    })
-                                    .child(
-                                        div()
-                                            .text_xs()
-                                            .font_medium()
-                                            .text_color(fg.opacity(0.85))
-                                            .child(pct),
-                                    ),
-                            ),
-                    )
-                    .child(
-                        Progress::new(("job-stream-subprog", id))
-                            .value(val)
-                            .color(color)
-                            .accessibility_label(i18n::downloads::stream_prog_a11y(l))
-                            .with_size(Size::XSmall),
-                    )
-            })
-        })
-        .flatten();
-
         col()
             .gap_2()
             .child(overall_row)
-            .children(sub)
+            .children(render_stream_subprogress(job, cx))
             .into_any_element()
     }
 
-    fn render_job_card(&self, job: &DownloadJobSnapshot, cx: &mut Context<Self>) -> AnyElement {
+    fn render_job_header(&self, job: &DownloadJobSnapshot, cx: &mut Context<Self>) -> AnyElement {
         let (l, id, muted, fg) = (
             active_language(cx),
             job.id,
@@ -517,126 +651,7 @@ impl DownloadsView {
             } else {
                 (LucideIcon::FolderOpen, i18n::downloads::open_folder_a11y(l))
             };
-        let live = matches!(
-            job.status,
-            DownloadStatus::Queued | DownloadStatus::Downloading | DownloadStatus::Pausing
-        );
-        let dl_now = job.status == DownloadStatus::Downloading;
-        let size_text = if job.estimated_bytes > 0 && job.status != DownloadStatus::Completed {
-            format!(
-                "{} / {}",
-                format_bytes(job.downloaded_bytes),
-                format_bytes(job.estimated_bytes)
-            )
-        } else {
-            format_bytes(job.downloaded_bytes)
-        };
-        let tc = fg.opacity(0.88);
-        let stats = row()
-            .flex_wrap()
-            .gap_x_4()
-            .gap_y_1()
-            .items_center()
-            .child(stat_item(LucideIcon::HardDrive, size_text, muted, tc))
-            .when(live, |el| {
-                el.child(stat_item(
-                    LucideIcon::Gauge,
-                    format!(
-                        "{}/s",
-                        format_bytes(if dl_now {
-                            job.speed_bps.max(0.0) as usize
-                        } else {
-                            0
-                        })
-                    ),
-                    muted,
-                    tc,
-                ))
-            })
-            .child(stat_item(
-                LucideIcon::Clock,
-                format_elapsed(job.elapsed_secs),
-                muted,
-                tc,
-            ))
-            .when(live, |el| {
-                el.child(stat_item(
-                    LucideIcon::Hourglass,
-                    format!("ETA {}", Eta(if dl_now { job.eta_seconds } else { 0 })),
-                    muted,
-                    tc,
-                ))
-            });
-
-        let stream_rows: Vec<AnyElement> = job
-            .streams
-            .iter()
-            .enumerate()
-            .map(|(ix, st)| {
-                row()
-                    .justify_between()
-                    .items_center()
-                    .gap_2()
-                    .px_3()
-                    .py_2()
-                    .when(ix > 0, |el| el.border_t_1().border_color(cx.theme().border))
-                    .child(
-                        h_flex()
-                            .flex_1()
-                            .min_w_0()
-                            .gap_2()
-                            .items_center()
-                            .when(st.status == StreamDownloadStatus::Failed, |el| {
-                                el.child(
-                                    div().flex_shrink_0().child(
-                                        Tag::danger()
-                                            .small()
-                                            .child(i18n::downloads::stream_failed(l)),
-                                    ),
-                                )
-                            })
-                            .child(
-                                Icon::new(media_icon(&st.media_type))
-                                    .xsmall()
-                                    .text_color(muted),
-                            )
-                            .child(
-                                ellipsis_div(st.label.clone())
-                                    .text_xs()
-                                    .font_medium()
-                                    .text_color(fg),
-                            ),
-                    )
-                    .child(
-                        h_flex()
-                            .flex_shrink_0()
-                            .gap_3()
-                            .items_center()
-                            .child(stat_item(
-                                LucideIcon::HardDrive,
-                                format_bytes(st.downloaded_bytes),
-                                muted,
-                                muted,
-                            ))
-                            .child(stat_item(
-                                LucideIcon::Layers,
-                                format!("{}/{}", st.downloaded_parts, st.total_parts),
-                                muted,
-                                muted,
-                            ))
-                            .child(
-                                div()
-                                    .text_xs()
-                                    .font_medium()
-                                    .text_color(fg.opacity(0.85))
-                                    .child(format!("{:.1}%", st.percent)),
-                            ),
-                    )
-                    .into_any_element()
-            })
-            .collect();
-
-        let header = row()
+        row()
             .justify_between()
             .items_start()
             .gap_3()
@@ -729,14 +744,25 @@ impl DownloadsView {
                             cx.listener(move |this, _, w, cx| this.confirm_remove_job(id, w, cx)),
                         ),
                     ),
-            );
+            )
+            .into_any_element()
+    }
+
+    fn render_job_card(&self, job: &DownloadJobSnapshot, cx: &mut Context<Self>) -> AnyElement {
+        let (l, id) = (active_language(cx), job.id);
+        let stream_rows: Vec<AnyElement> = job
+            .streams
+            .iter()
+            .enumerate()
+            .map(|(ix, st)| render_job_stream_row(ix, st, cx))
+            .collect();
 
         let card = GroupBox::new().id(("job-card", id)).fill().child(
             col()
                 .gap_3()
-                .child(header)
+                .child(self.render_job_header(job, cx))
                 .child(Self::render_progress(job, cx))
-                .child(stats)
+                .child(render_job_stats(job, cx))
                 .when_some(job.error.as_ref(), |el, err| {
                     el.child(error_alert(
                         SharedString::from(format!("job-err-{id}")),
