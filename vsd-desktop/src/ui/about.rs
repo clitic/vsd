@@ -7,6 +7,7 @@ use gpui_kit::{
 };
 
 use super::{active_language, col, grouped_card, i18n, row, scroll_page};
+use crate::core::parse_author;
 
 pub struct AboutView;
 
@@ -61,12 +62,6 @@ fn ext_link(
         .on_click(move |_, _, cx| cx.open_url(&href))
         .child(label.into())
         .into_any_element()
-}
-
-fn parse_author(authors: &str) -> Option<(&str, &str, &str)> {
-    let (name, rest) = authors.split_once('<')?;
-    let (email, tail) = rest.split_once('>')?;
-    Some((name.trim(), email.trim(), tail))
 }
 
 fn render_overview(l: i18n::Language, cx: &App) -> AnyElement {

@@ -388,27 +388,8 @@ impl DownloadsView {
         let Some(job) = self.snapshots.iter().find(|j| j.id == job_id) else {
             return;
         };
-        let muxed = job
-            .mux_plan
-            .will_mux()
-            .then(|| job.output_path.as_ref().or(job.mux_plan.output_path()))
-            .flatten();
-        if job.status == DownloadStatus::Completed
-            && let Some(file) = muxed.filter(|p| p.is_file())
-        {
-            return cx.open_with_system(file);
-        }
-        let dir = if job.temp_dir.is_dir() {
-            Some(job.temp_dir.clone())
-        } else if let Some(p) = muxed.and_then(|p| p.parent()).filter(|p| p.is_dir()) {
-            Some(p.to_path_buf())
-        } else if job.download_dir.is_dir() {
-            Some(job.download_dir.clone())
-        } else {
-            None
-        };
-        match dir {
-            Some(d) => cx.open_with_system(&d),
+        match job.open_target() {
+            Some(target) => cx.open_with_system(&target),
             None => window.push_notification(
                 Notification::warning(i18n::downloads::target_missing_warning(active_language(cx))),
                 cx,
@@ -422,10 +403,7 @@ impl DownloadsView {
         };
         let l = active_language(cx);
         let title = job.title.clone();
-        let can_delete = job.status.is_active()
-            || job.temp_dir.exists()
-            || job.mux_plan.output_path().is_some_and(|p| p.exists())
-            || job.output_path.as_ref().is_some_and(|p| p.exists());
+        let can_delete = job.has_deletable_files();
         let (dlg_title, desc, cancel, rm_list, rm_files) = (
             i18n::downloads::remove_dialog_title(l, &title),
             i18n::downloads::remove_dialog_desc(l, &title, can_delete, job.mux_plan.will_mux()),

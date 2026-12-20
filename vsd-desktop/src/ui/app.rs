@@ -19,7 +19,7 @@ use gpui_kit::{
     prelude::FluentBuilder as _,
     rems,
 };
-use vsd::tokio::{self, sync::mpsc};
+use vsd::tokio::sync::mpsc;
 
 use super::{
     SettingsGlobal,
@@ -34,6 +34,7 @@ use super::{
     settings::SettingsView,
 };
 use crate::core::{
+    build_runtime,
     downloads::{DownloadManager, DownloadManagerEvent, DownloadStatus},
     format_bytes,
 };
@@ -92,12 +93,7 @@ pub struct VsdApp {
 
 impl VsdApp {
     pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let runtime = Arc::new(
-            tokio::runtime::Builder::new_multi_thread()
-                .enable_all()
-                .build()
-                .expect("failed to start Tokio runtime"),
-        );
+        let runtime = build_runtime();
 
         let (dl_tx, mut dl_rx) = mpsc::unbounded_channel::<DownloadManagerEvent>();
         let initial_max_concurrent = cx

@@ -26,21 +26,16 @@ use super::{
     update_and_save_settings,
 };
 use crate::core::{
+    clamp_u8,
     http::{format_headers_lines, parse_headers_lines},
-    non_empty_path, opt_path_string,
+    is_dir, non_empty_path, opt_path_string,
     settings::{
         AppSettings, MAX_CONCURRENT_DOWNLOADS, MAX_RETRIES, MAX_THREADS, MIN_CONCURRENT_DOWNLOADS,
-        MIN_RETRIES, MIN_THREADS, data_dir_path, default_download_dir,
+        MIN_RETRIES, MIN_THREADS, data_dir_path, default_download_dir, ffmpeg_status,
     },
 };
 
 const NO_AFTER: Option<fn(&mut App)> = None;
-
-fn clamp_u8(raw: &str, min_f: f64, max_f: f64) -> Option<u8> {
-    raw.parse::<f64>()
-        .ok()
-        .map(|v| v.round().clamp(min_f, max_f) as u8)
-}
 
 pub struct SettingsView {
     default_settings: AppSettings,
@@ -67,9 +62,8 @@ impl SettingsView {
         let default_settings = AppSettings::default();
         let initial = cx.global::<SettingsGlobal>().0.clone();
         let l = initial.language;
-        let auto_ffmpeg_path = vsd::find_ffmpeg();
-        let custom_ffmpeg_missing =
-            non_empty_path(initial.ffmpeg_path.as_deref()).is_some_and(|p| !p.exists());
+        let (auto_ffmpeg_path, custom_ffmpeg_missing) =
+            ffmpeg_status(initial.ffmpeg_path.as_deref());
         let mut subs = Vec::new();
 
         subs.push(
@@ -314,13 +308,13 @@ impl SettingsView {
         subs.push(
             cx.subscribe_in(&inp, window, move |_, i, ev: &InputEvent, w, cx| match ev {
                 InputEvent::Change => {
-                    if let Some(v) = clamp_u8(i.read(cx).value().trim(), min_f, max_f) {
+                    if let Some(v) = clamp_u8(i.read(cx).value().trim(), min, max) {
                         let _ = update_and_save_settings(cx, |s| set(s, v));
                     }
                 }
                 InputEvent::Blur => {
                     let raw = i.read(cx).value().trim().to_string();
-                    let clamped = clamp_u8(&raw, min_f, max_f)
+                    let clamped = clamp_u8(&raw, min, max)
                         .unwrap_or_else(|| get(&cx.global::<SettingsGlobal>().0).clamp(min, max));
                     if raw != clamped.to_string() {
                         i.update(cx, |inp, cx| inp.set_value(clamped.to_string(), w, cx));
@@ -628,10 +622,9 @@ impl SettingsView {
     }
 
     fn refresh_ffmpeg_status(&mut self, cx: &App) {
-        self.auto_ffmpeg_path = vsd::find_ffmpeg();
-        self.custom_ffmpeg_missing =
-            non_empty_path(cx.global::<SettingsGlobal>().0.ffmpeg_path.as_deref())
-                .is_some_and(|p| !p.exists());
+        let (auto, missing) = ffmpeg_status(cx.global::<SettingsGlobal>().0.ffmpeg_path.as_deref());
+        self.auto_ffmpeg_path = auto;
+        self.custom_ffmpeg_missing = missing;
     }
 
     fn reset_to_defaults(&mut self, w: &mut Window, cx: &mut Context<Self>) {
@@ -737,7 +730,7 @@ fn open_dir_btn(id: &'static str, a11y: &'static str, resolve: fn(&App) -> PathB
         .accessibility_label(a11y)
         .on_click(move |_, w, cx| {
             let p = resolve(cx);
-            if p.is_dir() {
+            if is_dir(&p) {
                 cx.open_with_system(&p);
             } else {
                 w.push_notification(

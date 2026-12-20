@@ -10,10 +10,15 @@ pub mod settings;
 use std::{
     fs,
     path::{Path, PathBuf},
+    sync::Arc,
 };
 
 use serde::Serialize;
-use vsd::playlist::{MediaPlaylist, MediaType};
+use vsd::{
+    playlist::{MediaPlaylist, MediaType},
+    reqwest::Url,
+    tokio::runtime::{Builder as RuntimeBuilder, Runtime},
+};
 
 pub const STREAM_TYPE_ORDER: [MediaType; 4] = [
     MediaType::Video,
@@ -21,6 +26,41 @@ pub const STREAM_TYPE_ORDER: [MediaType; 4] = [
     MediaType::Subtitles,
     MediaType::Undefined,
 ];
+
+pub fn build_runtime() -> Arc<Runtime> {
+    Arc::new(
+        RuntimeBuilder::new_multi_thread()
+            .enable_all()
+            .build()
+            .expect("failed to start Tokio runtime"),
+    )
+}
+
+pub fn validate_url(raw: &str, label: &str) -> Result<(), String> {
+    Url::parse(raw)
+        .map(|_| ())
+        .map_err(|e| format!("Invalid {label}: {e}"))
+}
+
+pub fn clamp_u8(raw: &str, min: u8, max: u8) -> Option<u8> {
+    raw.parse::<f64>()
+        .ok()
+        .map(|v| v.round().clamp(f64::from(min), f64::from(max)) as u8)
+}
+
+pub fn parse_author(authors: &str) -> Option<(&str, &str, &str)> {
+    let (name, rest) = authors.split_once('<')?;
+    let (email, tail) = rest.split_once('>')?;
+    Some((name.trim(), email.trim(), tail))
+}
+
+pub fn is_dir(path: &Path) -> bool {
+    path.is_dir()
+}
+
+pub fn short_id_hash(value: &str) -> String {
+    blake3::hash(value.as_bytes()).to_hex()[..12].to_owned()
+}
 
 pub fn non_empty_str(value: Option<&str>) -> Option<&str> {
     value.map(str::trim).filter(|s| !s.is_empty())

@@ -30,7 +30,7 @@ use crate::core::{
     drm::{DrmSystem, format_key_pairs},
     http::{format_headers_lines, parse_headers_lines},
     license::{LicenseRequest, LicenseResponse, request_license_keys},
-    non_empty_string, opt_path_string,
+    non_empty_string, opt_path_string, short_id_hash,
 };
 
 pub struct LicenseView {
@@ -594,8 +594,7 @@ fn render_entry_row(
             i18n::license::copied_pssh,
         )
     };
-    let hash = blake3::hash(value.as_bytes()).to_hex();
-    let btn_id = SharedString::from(format!("{prefix}-{sys}-{}", &hash[..12]));
+    let btn_id = SharedString::from(format!("{prefix}-{sys}-{}", short_id_hash(&value)));
     mono_entry_row(
         row_ix,
         Some((SharedString::from(sys), false)),

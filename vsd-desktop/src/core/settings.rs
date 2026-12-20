@@ -68,6 +68,12 @@ pub fn resolve_ffmpeg_path(configured: Option<&Path>) -> Option<PathBuf> {
         .or_else(vsd::find_ffmpeg)
 }
 
+pub fn ffmpeg_status(configured: Option<&Path>) -> (Option<PathBuf>, bool) {
+    let auto_path = vsd::find_ffmpeg();
+    let custom_missing = non_empty_path(configured).is_some_and(|p| !p.exists());
+    (auto_path, custom_missing)
+}
+
 impl AppSettings {
     pub fn resolved_ffmpeg(&self) -> Option<PathBuf> {
         resolve_ffmpeg_path(self.ffmpeg_path.as_deref())

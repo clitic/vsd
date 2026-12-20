@@ -124,6 +124,37 @@ pub struct DownloadJobSnapshot {
     pub download_dir: PathBuf,
 }
 
+impl DownloadJobSnapshot {
+    pub fn open_target(&self) -> Option<PathBuf> {
+        let muxed = self
+            .mux_plan
+            .will_mux()
+            .then(|| self.output_path.as_ref().or(self.mux_plan.output_path()))
+            .flatten();
+        if self.status == DownloadStatus::Completed
+            && let Some(file) = muxed.filter(|p| p.is_file())
+        {
+            return Some(file.clone());
+        }
+        if self.temp_dir.is_dir() {
+            Some(self.temp_dir.clone())
+        } else if let Some(p) = muxed.and_then(|p| p.parent()).filter(|p| p.is_dir()) {
+            Some(p.to_path_buf())
+        } else if self.download_dir.is_dir() {
+            Some(self.download_dir.clone())
+        } else {
+            None
+        }
+    }
+
+    pub fn has_deletable_files(&self) -> bool {
+        self.status.is_active()
+            || self.temp_dir.exists()
+            || self.mux_plan.output_path().is_some_and(|p| p.exists())
+            || self.output_path.as_ref().is_some_and(|p| p.exists())
+    }
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize)]
 struct JobRecord {
     #[serde(flatten)]

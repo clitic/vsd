@@ -27,7 +27,6 @@ use gpui_kit::{
 };
 use vsd::{
     playlist::{KeyMethod, MediaPlaylist, MediaType},
-    reqwest::Url,
     tokio::{runtime::Runtime, sync::oneshot},
 };
 
@@ -57,6 +56,7 @@ use crate::core::{
         LoadedPlaylist, ParsePlaylistRequest, StreamSummary, format_duration_hms,
         parse_and_inspect_playlist, select_default_streams, summarize_stream,
     },
+    validate_url,
 };
 
 const COL_PRIMARY: Option<f32> = Some(92.0);
@@ -450,9 +450,9 @@ impl SaveView {
         };
         let base_raw = self.base_url_input.read(cx).value().trim().to_string();
         if !base_raw.is_empty()
-            && let Err(e) = Url::parse(&base_raw)
+            && let Err(e) = validate_url(&base_raw, "Base URL")
         {
-            self.load_error = Some(format!("Invalid Base URL: {e}"));
+            self.load_error = Some(e);
             self.options_open = true;
             self.base_url_input.focus_handle(cx).focus(window, cx);
             return cx.notify();

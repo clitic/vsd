@@ -29,11 +29,10 @@ use super::{
 };
 use crate::core::{
     capture::{
-        CaptureEvent, CaptureOptions, CaptureSessionHandle, CapturedRequest,
-        DEFAULT_CAPTURE_EXTENSIONS, count_netscape_cookies_in_file, start_capture_session,
-        upsert_captured_request,
+        CaptureEvent, CaptureOptions, CaptureSessionHandle, CapturedRequest, CookiesFile,
+        DEFAULT_CAPTURE_EXTENSIONS, start_capture_session, upsert_captured_request,
     },
-    non_empty_str,
+    non_empty_str, validate_url,
 };
 
 #[derive(Debug, Clone)]
@@ -42,42 +41,6 @@ pub struct CaptureToSaveEvent {
     pub headers: Vec<(String, String)>,
     pub cookies_netscape: Option<String>,
     pub cookies_file: Option<PathBuf>,
-}
-
-struct CookiesFile {
-    path: Option<PathBuf>,
-    status: Option<Result<usize, String>>,
-    last_default: Option<PathBuf>,
-}
-
-impl CookiesFile {
-    fn from_default(default: Option<PathBuf>) -> Self {
-        let status = default.as_deref().map(count_netscape_cookies_in_file);
-        Self {
-            path: default.clone(),
-            status,
-            last_default: default,
-        }
-    }
-    fn valid_path(&self) -> Option<PathBuf> {
-        (!matches!(self.status, Some(Err(_))))
-            .then(|| self.path.clone())
-            .flatten()
-    }
-    fn set(&mut self, path: Option<PathBuf>) {
-        self.status = path.as_deref().map(count_netscape_cookies_in_file);
-        self.path = path;
-    }
-    fn sync_default(&mut self, next: Option<PathBuf>) -> bool {
-        if self.last_default == next {
-            return false;
-        }
-        if self.path == self.last_default || self.path.is_none() {
-            self.set(next.clone());
-        }
-        self.last_default = next;
-        true
-    }
 }
 
 pub struct CaptureView {
@@ -132,8 +95,8 @@ impl CaptureView {
             self.status_error = Some(i18n::capture::err_empty_url(active_language(cx)).to_string());
             return cx.notify();
         }
-        if let Err(e) = vsd::reqwest::Url::parse(&url) {
-            self.status_error = Some(format!("Invalid webpage URL: {e}"));
+        if let Err(e) = validate_url(&url, "webpage URL") {
+            self.status_error = Some(e);
             return cx.notify();
         }
         let opts = CaptureOptions {

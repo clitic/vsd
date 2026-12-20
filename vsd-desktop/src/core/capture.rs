@@ -62,6 +62,42 @@ impl CaptureSessionHandle {
     }
 }
 
+pub struct CookiesFile {
+    pub path: Option<PathBuf>,
+    pub status: Option<Result<usize, String>>,
+    last_default: Option<PathBuf>,
+}
+
+impl CookiesFile {
+    pub fn from_default(default: Option<PathBuf>) -> Self {
+        let status = default.as_deref().map(count_netscape_cookies_in_file);
+        Self {
+            path: default.clone(),
+            status,
+            last_default: default,
+        }
+    }
+    pub fn valid_path(&self) -> Option<PathBuf> {
+        (!matches!(self.status, Some(Err(_))))
+            .then(|| self.path.clone())
+            .flatten()
+    }
+    pub fn set(&mut self, path: Option<PathBuf>) {
+        self.status = path.as_deref().map(count_netscape_cookies_in_file);
+        self.path = path;
+    }
+    pub fn sync_default(&mut self, next: Option<PathBuf>) -> bool {
+        if self.last_default == next {
+            return false;
+        }
+        if self.path == self.last_default || self.path.is_none() {
+            self.set(next.clone());
+        }
+        self.last_default = next;
+        true
+    }
+}
+
 pub fn count_netscape_cookies(raw: &[u8]) -> Result<usize, String> {
     Cookies::parse(raw)
         .map(|c| c.len())
