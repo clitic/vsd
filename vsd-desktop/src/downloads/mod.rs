@@ -1,7 +1,4 @@
 mod runner;
-mod view;
-
-pub use view::DownloadsView;
 
 use std::{
     collections::HashMap,

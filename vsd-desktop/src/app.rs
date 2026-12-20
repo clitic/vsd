@@ -22,17 +22,20 @@ use gpui_kit::{
 use vsd::tokio::{self, sync::mpsc};
 
 use crate::{
-    about::AboutView,
-    capture::{CaptureToSaveEvent, CaptureView},
     core::{
         format_bytes,
         settings::{SettingsGlobal, active_language},
     },
-    downloads::{DownloadManager, DownloadManagerEvent, DownloadStatus, DownloadsView},
+    downloads::{DownloadManager, DownloadManagerEvent, DownloadStatus},
     i18n::{self, Language},
-    license::LicenseView,
-    save::{DownloadQueuedEvent, SaveToLicenseEvent, SaveView},
-    settings::SettingsView,
+    pages::{
+        about::AboutView,
+        capture::{CaptureToSaveEvent, CaptureView},
+        downloads::DownloadsView,
+        license::LicenseView,
+        save::{DownloadQueuedEvent, SaveToLicenseEvent, SaveView},
+        settings::SettingsView,
+    },
     ui::page_enter,
 };
 

@@ -25,12 +25,12 @@ use gpui_kit::{
 };
 use vsd::{playlist::MediaType, progress::Eta};
 
-use super::{
-    DownloadJobSnapshot, DownloadManager, DownloadStatus, StreamDownloadStatus,
-    StreamProgressSnapshot,
-};
 use crate::{
     core::{format_bytes, settings::active_language, split_hms},
+    downloads::{
+        DownloadJobSnapshot, DownloadManager, DownloadStatus, StreamDownloadStatus,
+        StreamProgressSnapshot,
+    },
     i18n::{self, Language},
     ui::{
         bordered_list, card_enter, col, collapsible_section, ellipsis_div, error_alert,

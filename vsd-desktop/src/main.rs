@@ -1,14 +1,10 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
-mod about;
 mod app;
-mod capture;
 mod core;
 mod downloads;
 mod i18n;
-mod license;
-mod save;
-mod settings;
+mod pages;
 mod ui;
 
 use gpui_kit::{
