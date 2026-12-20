@@ -81,12 +81,18 @@ pub struct EncryptionSummary {
     pub probe_errors: Vec<String>,
 }
 
-fn normalize_kid_hex(s: &str) -> String {
-    s.trim().to_ascii_lowercase().replace('-', "")
-}
-
-fn validate_hex_32(s: &str) -> bool {
-    s.len() == 32 && s.chars().all(|c| c.is_ascii_hexdigit())
+fn normalize_and_validate_hex_32(raw: &str) -> Option<String> {
+    let mut normalized = String::with_capacity(32);
+    for ch in raw.trim().chars() {
+        if ch == '-' {
+            continue;
+        }
+        if !ch.is_ascii_hexdigit() || normalized.len() == 32 {
+            return None;
+        }
+        normalized.push(ch.to_ascii_lowercase());
+    }
+    (normalized.len() == 32).then_some(normalized)
 }
 
 /// Parses `KID:KEY` entries separated by semicolons, commas, or newlines.
@@ -102,32 +108,52 @@ pub fn parse_keys_str(input: &str) -> Result<HashMap<String, String>, String> {
         if pair.is_empty() {
             continue;
         }
-        let Some((kid, key)) = pair.split_once(':') else {
+        let Some((kid_raw, key_raw)) = pair.split_once(':') else {
             return Err(format!("Expected 'KID:KEY' pair, found '{pair}'."));
         };
-        let kid = normalize_kid_hex(kid);
-        let key = normalize_kid_hex(key);
-        if !validate_hex_32(&kid) || !validate_hex_32(&key) {
+        let (Some(kid), Some(key)) = (
+            normalize_and_validate_hex_32(kid_raw),
+            normalize_and_validate_hex_32(key_raw),
+        ) else {
             return Err(format!(
                 "Invalid KID:KEY hex pair '{pair}' (both must be 32 hex characters)."
             ));
-        }
+        };
         keys.insert(kid, key);
     }
 
     Ok(keys)
 }
 
-pub fn format_keys_str(keys: &HashMap<String, String>) -> String {
-    let mut pairs = keys
-        .iter()
-        .map(|(k, v)| format!("{k}:{v}"))
-        .collect::<Vec<_>>();
-    pairs.sort();
-    pairs.join("\n")
+/// Format `(kid, key)` pairs as sorted, newline-separated `kid:key` lines.
+pub fn format_key_pairs<'a>(pairs: impl IntoIterator<Item = (&'a str, &'a str)>) -> String {
+    let mut lines: Vec<String> = pairs.into_iter().map(|(k, v)| format!("{k}:{v}")).collect();
+    lines.sort_unstable();
+    lines.dedup();
+    lines.join("\n")
 }
 
 type InitProbeKey = (String, String, Option<(u64, u64)>);
+
+fn first_key_method(stream: &MediaPlaylist) -> KeyMethod {
+    stream
+        .segments
+        .first()
+        .and_then(|s| s.key.as_ref().map(|k| k.method.clone()))
+        .unwrap_or_default()
+}
+
+fn cenc_init_key(stream: &MediaPlaylist, method: &KeyMethod) -> Option<InitProbeKey> {
+    if *method != KeyMethod::Cenc {
+        return None;
+    }
+    let map = stream.segments.first()?.map.as_ref()?;
+    Some((
+        stream.uri.clone(),
+        map.uri.clone(),
+        map.range.as_ref().map(|r| (r.0, r.1)),
+    ))
+}
 
 /// Concurrently probes initialization segments for encrypted streams (deduplicated by init URI + byte range).
 pub async fn inspect_streams_encryption(
@@ -135,39 +161,28 @@ pub async fn inspect_streams_encryption(
     streams: &[MediaPlaylist],
 ) -> Vec<StreamEncryptionInfo> {
     let mut init_cache: HashMap<InitProbeKey, Result<Option<Vec<u8>>, String>> = HashMap::new();
-    let mut unique_targets = Vec::new();
     let mut seen_keys = HashSet::new();
-
-    for (ix, stream) in streams.iter().enumerate() {
-        let method = stream
-            .segments
-            .first()
-            .and_then(|s| s.key.as_ref().map(|k| k.method.clone()))
-            .unwrap_or_default();
-
-        if method == KeyMethod::Cenc
-            && let Some(seg) = stream.segments.first()
-            && let Some(map) = &seg.map
-        {
-            let cache_key = (
-                stream.uri.clone(),
-                map.uri.clone(),
-                map.range.as_ref().map(|r| (r.0, r.1)),
-            );
-            if seen_keys.insert(cache_key.clone()) {
-                unique_targets.push((cache_key, ix));
-            }
-        }
-    }
-
+    let mut stream_meta = Vec::with_capacity(streams.len());
     let mut set = JoinSet::new();
-    for (cache_key, stream_ix) in unique_targets {
-        let config = config.clone();
-        let stream = streams[stream_ix].clone();
-        set.spawn(async move {
-            let res = stream.fetch_init(&config).await.map_err(|e| e.to_string());
-            (cache_key, res)
-        });
+
+    for stream in streams {
+        let method = first_key_method(stream);
+        let init_key = cenc_init_key(stream, &method);
+        if let Some(cache_key) = &init_key
+            && seen_keys.insert(cache_key.clone())
+        {
+            let config = config.clone();
+            let stream_clone = stream.clone();
+            let key_clone = cache_key.clone();
+            set.spawn(async move {
+                let res = stream_clone
+                    .fetch_init(&config)
+                    .await
+                    .map_err(|e| e.to_string());
+                (key_clone, res)
+            });
+        }
+        stream_meta.push((method, init_key));
     }
 
     while let Some(joined) = set.join_next().await {
@@ -178,27 +193,13 @@ pub async fn inspect_streams_encryption(
 
     let mut infos = Vec::with_capacity(streams.len());
 
-    for (ix, stream) in streams.iter().enumerate() {
-        let method = stream
-            .segments
-            .first()
-            .and_then(|s| s.key.as_ref().map(|k| k.method.clone()))
-            .unwrap_or_default();
-
+    for (ix, (stream, (method, init_key))) in streams.iter().zip(stream_meta).enumerate() {
         let mut default_kid = stream.default_kid();
         let mut pssh_boxes = Vec::new();
         let mut probe_error = None;
 
-        if method == KeyMethod::Cenc
-            && let Some(seg) = stream.segments.first()
-            && let Some(map) = &seg.map
-        {
-            let cache_key = (
-                stream.uri.clone(),
-                map.uri.clone(),
-                map.range.as_ref().map(|r| (r.0, r.1)),
-            );
-            match init_cache.get(&cache_key) {
+        if let Some(cache_key) = &init_key {
+            match init_cache.get(cache_key) {
                 Some(Ok(Some(bytes))) => {
                     match TencBox::from_init(bytes) {
                         Ok(Some(tenc)) => {
@@ -248,13 +249,17 @@ pub async fn inspect_streams_encryption(
 
 pub fn summarize_selected_encryption(
     infos: &[StreamEncryptionInfo],
-    selected_indices: &[usize],
+    selected_indices: impl IntoIterator<Item = usize>,
 ) -> EncryptionSummary {
     let mut summary = EncryptionSummary::default();
     let mut kid_map: HashMap<String, RequiredKidInfo> = HashMap::new();
 
-    for &ix in selected_indices {
-        let Some(info) = infos.iter().find(|i| i.stream_index == ix) else {
+    for ix in selected_indices {
+        let Some(info) = infos
+            .get(ix)
+            .filter(|i| i.stream_index == ix)
+            .or_else(|| infos.iter().find(|i| i.stream_index == ix))
+        else {
             continue;
         };
 

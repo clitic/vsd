@@ -1,5 +1,6 @@
 use std::path::PathBuf;
 
+use gpui_kit::SharedString;
 use vsd::{
     PlaylistDownloader,
     playlist::{MasterPlaylist, MediaPlaylist, MediaType},
@@ -7,7 +8,8 @@ use vsd::{
 
 use crate::{
     drm::{StreamEncryptionInfo, inspect_streams_encryption},
-    settings::build_http_client,
+    settings::{MAX_RETRIES, MAX_THREADS, MIN_RETRIES, MIN_THREADS, build_http_client},
+    util::{non_empty_str, split_hms},
 };
 
 #[derive(Clone, Debug)]
@@ -41,29 +43,19 @@ pub(super) async fn parse_and_inspect_playlist(
     )?;
 
     let mut dl = PlaylistDownloader::new(&client)
-        .retries(req.retries.clamp(1, 20))
-        .threads(req.threads.clamp(1, 16));
+        .retries(req.retries.clamp(MIN_RETRIES, MAX_RETRIES))
+        .threads(req.threads.clamp(MIN_THREADS, MAX_THREADS));
 
-    if let Some(base_url) = req
-        .base_url
-        .as_deref()
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-    {
+    if let Some(base_url) = non_empty_str(req.base_url.as_deref()) {
         let parsed = base_url
             .parse::<vsd::reqwest::Url>()
             .map_err(|e| format!("Invalid base URL '{base_url}': {e}"))?;
         dl = dl.base_url(parsed);
     }
-    if let Some(query) = req
-        .query
-        .as_deref()
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-    {
+    if let Some(query) = non_empty_str(req.query.as_deref()) {
         dl = dl.query(query);
     }
-    if let Some(clip) = req.clip.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+    if let Some(clip) = non_empty_str(req.clip.as_deref()) {
         dl = dl.clip(clip).map_err(|e| e.to_string())?;
     }
 
@@ -99,7 +91,9 @@ pub(super) fn select_default_streams(streams: &[MediaPlaylist]) -> Vec<usize> {
 #[derive(Clone, Debug)]
 pub(super) struct StreamSummary {
     pub index: usize,
-    pub id: String,
+    pub row_id: SharedString,
+    pub cb_id: SharedString,
+    pub body_id: SharedString,
     pub media_type: MediaType,
     pub primary_label: String,
     pub bandwidth_label: String,
@@ -110,11 +104,8 @@ pub(super) struct StreamSummary {
     pub live: bool,
 }
 
-fn non_empty_trimmed(value: Option<&str>) -> Option<String> {
-    value
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .map(str::to_owned)
+fn owned_non_empty(value: Option<&str>) -> Option<String> {
+    non_empty_str(value).map(str::to_owned)
 }
 
 fn fmt_bandwidth_kbps(bandwidth: Option<u64>) -> Option<String> {
@@ -137,9 +128,9 @@ fn fmt_channels(channels: Option<f32>) -> Option<String> {
 /// Formats a middot-separated stream summary for download rows and per-stream progress bars.
 pub fn format_stream_label(stream: &MediaPlaylist) -> String {
     let resolution = stream.resolution.map(|(w, h)| format!("{w}x{h}"));
-    let language = non_empty_trimmed(stream.language.as_deref());
+    let language = owned_non_empty(stream.language.as_deref());
     let bandwidth = fmt_bandwidth_kbps(stream.bandwidth);
-    let codec = non_empty_trimmed(stream.codecs.as_deref());
+    let codec = owned_non_empty(stream.codecs.as_deref());
     let fps = fmt_frame_rate(stream.frame_rate);
     let channels = fmt_channels(stream.channels);
 
@@ -155,12 +146,12 @@ pub fn format_stream_label(stream: &MediaPlaylist) -> String {
         }
         MediaType::Subtitles => {
             parts.push("subtitles".to_owned());
-            let format = codec.or_else(|| non_empty_trimmed(Some(stream.extension())));
+            let format = codec.or_else(|| owned_non_empty(Some(stream.extension())));
             parts.extend([language, bandwidth, format].into_iter().flatten());
         }
         MediaType::Undefined => {
             parts.push("other".to_owned());
-            let uri = non_empty_trimmed(Some(stream.uri.as_str()));
+            let uri = owned_non_empty(Some(stream.uri.as_str()));
             parts.extend(
                 [language, resolution, bandwidth, codec, uri]
                     .into_iter()
@@ -185,9 +176,7 @@ pub(super) fn summarize_stream(index: usize, stream: &MediaPlaylist) -> StreamSu
     };
 
     let bandwidth_label = fmt_bandwidth_kbps(stream.bandwidth).unwrap_or_else(|| "-".to_owned());
-
-    let codecs_label =
-        non_empty_trimmed(stream.codecs.as_deref()).unwrap_or_else(|| "-".to_owned());
+    let codecs_label = owned_non_empty(stream.codecs.as_deref()).unwrap_or_else(|| "-".to_owned());
 
     let extra_label = match stream.media_type {
         MediaType::Video => fmt_frame_rate(stream.frame_rate).unwrap_or_else(|| "-".to_owned()),
@@ -200,7 +189,9 @@ pub(super) fn summarize_stream(index: usize, stream: &MediaPlaylist) -> StreamSu
 
     StreamSummary {
         index,
-        id: stream.id.clone(),
+        row_id: SharedString::from(format!("stream-row-{index}-{}", stream.id)),
+        cb_id: SharedString::from(format!("stream-cb-{index}-{}", stream.id)),
+        body_id: SharedString::from(format!("stream-body-{index}-{}", stream.id)),
         media_type: stream.media_type.clone(),
         primary_label,
         bandwidth_label,
@@ -213,10 +204,7 @@ pub(super) fn summarize_stream(index: usize, stream: &MediaPlaylist) -> StreamSu
 }
 
 pub(super) fn format_duration_hms(secs: f32) -> String {
-    let total = secs.max(0.0).round() as u64;
-    let h = total / 3600;
-    let m = (total % 3600) / 60;
-    let s = total % 60;
+    let (h, m, s) = split_hms(secs.max(0.0).round() as u64);
     if h > 0 {
         format!("{h}:{m:02}:{s:02}")
     } else {

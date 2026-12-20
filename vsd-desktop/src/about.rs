@@ -3,17 +3,13 @@ use gpui_kit::{
     Render, SharedString, StatefulInteractiveElement as _, Styled, Window,
     assets::IconName as LucideIcon,
     component::{
-        ActiveTheme as _, Icon, Sizable as _, StyledExt as _,
-        group_box::{GroupBox, GroupBoxVariants as _},
-        h_flex,
-        scroll::ScrollableElement as _,
-        tag::Tag,
-        v_flex,
+        ActiveTheme as _, Icon, Sizable as _, StyledExt as _, h_flex,
+        scroll::ScrollableElement as _, tag::Tag, v_flex,
     },
     div,
 };
 
-use crate::widgets::page_header;
+use crate::widgets::{grouped_card, page_header};
 
 pub struct AboutView;
 
@@ -84,28 +80,6 @@ impl AboutView {
         cx: &App,
     ) -> AnyElement {
         Self::info_row(icon, label, Self::external_link(id, url, url, cx), cx)
-    }
-
-    fn grouped_card(rows: Vec<AnyElement>, cx: &App) -> AnyElement {
-        let divider_color = cx.theme().border.opacity(0.35);
-        let mut stack = v_flex().gap_3().w_full().min_w_0();
-        for (idx, row) in rows.into_iter().enumerate() {
-            if idx > 0 {
-                stack = stack.child(
-                    div()
-                        .w_full()
-                        .min_w_0()
-                        .pt_3()
-                        .border_t_1()
-                        .border_color(divider_color)
-                        .child(row),
-                );
-            } else {
-                stack = stack.child(row);
-            }
-        }
-
-        GroupBox::new().fill().child(stack).into_any_element()
     }
 }
 
@@ -199,7 +173,8 @@ impl Render for AboutView {
             ))
             .into_any_element();
 
-        let about_card = Self::grouped_card(
+        let about_card = grouped_card(
+            None,
             vec![
                 overview_header,
                 Self::info_row(LucideIcon::User, "Author", author_value, cx),

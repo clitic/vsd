@@ -1,8 +1,8 @@
 use std::{path::PathBuf, sync::Arc};
 
 use gpui_kit::{
-    AppContext as _, Context, Entity, IntoElement, ParentElement, Render, SharedString, Styled,
-    Subscription, Window,
+    AppContext as _, Context, Entity, IntoElement, ParentElement, Render, Styled, Subscription,
+    Window,
     assets::IconName as LucideIcon,
     component::{
         ActiveTheme as _, Icon, Sizable as _, StyledExt as _, TitleBar, WindowExt as _,
@@ -24,13 +24,13 @@ use vsd::tokio::sync::mpsc;
 use crate::{
     about::AboutView,
     capture::CaptureView,
-    downloads::{DownloadManager, DownloadManagerEvent, DownloadsView},
+    downloads::{DownloadManager, DownloadManagerEvent, DownloadStatus, DownloadsView},
     drm::DrmSystem,
     license::LicenseView,
     motion::page_enter,
     save::SaveView,
     settings::{SettingsGlobal, SettingsView},
-    widgets::format_bytes,
+    util::format_bytes,
 };
 
 /// Top-level workspace sections shown in the primary sidebar.
@@ -53,6 +53,17 @@ impl ActiveSection {
             Self::Downloads => "Downloads",
             Self::Settings => "Settings",
             Self::About => "About",
+        }
+    }
+
+    pub fn page_id(self) -> &'static str {
+        match self {
+            Self::Save => "active-page-save",
+            Self::Capture => "active-page-capture",
+            Self::License => "active-page-license",
+            Self::Downloads => "active-page-downloads",
+            Self::Settings => "active-page-settings",
+            Self::About => "active-page-about",
         }
     }
 }
@@ -90,7 +101,8 @@ pub struct VsdApp {
     about_view: Entity<AboutView>,
 
     active_downloads_count: usize,
-    total_speed_bps: f64,
+    total_speed_label: String,
+    jobs_status_sig: Vec<(u64, DownloadStatus)>,
 
     _subscriptions: Vec<Subscription>,
 }
@@ -167,20 +179,37 @@ impl VsdApp {
             while let Some(ev) = dl_rx.recv().await {
                 let keep_going = this.update_in(cx, |this, window, cx| match ev {
                     DownloadManagerEvent::JobsChanged(snapshots) => {
-                        this.active_downloads_count =
-                            snapshots.iter().filter(|j| j.status.is_active()).count();
-                        this.total_speed_bps = snapshots
-                            .iter()
-                            .filter(|j| j.status.is_active())
-                            .map(|j| j.speed_bps)
-                            .sum();
+                        let mut active_count = 0usize;
+                        let mut total_speed = 0.0f64;
+                        let mut status_sig = Vec::with_capacity(snapshots.len());
+                        for job in &snapshots {
+                            status_sig.push((job.id, job.status));
+                            if job.status.is_active() {
+                                active_count += 1;
+                                total_speed += job.speed_bps;
+                            }
+                        }
+                        let speed_label =
+                            format!("{}/s", format_bytes(total_speed.max(0.0) as usize));
+                        let chrome_changed = this.active_downloads_count != active_count
+                            || this.total_speed_label != speed_label;
+                        let conflicts_changed = this.jobs_status_sig != status_sig;
+
+                        this.active_downloads_count = active_count;
+                        this.total_speed_label = speed_label;
+                        this.jobs_status_sig = status_sig;
+
                         this.downloads_view.update(cx, |view, cx| {
                             view.set_snapshots(snapshots, cx);
                         });
-                        this.save_view.update(cx, |_, cx| {
+                        if conflicts_changed {
+                            this.save_view.update(cx, |save, cx| {
+                                save.refresh_conflicts(cx);
+                            });
+                        }
+                        if chrome_changed {
                             cx.notify();
-                        });
-                        cx.notify();
+                        }
                     }
                     DownloadManagerEvent::JobCompleted { target } => {
                         window.push_notification(
@@ -205,7 +234,8 @@ impl VsdApp {
             settings_view,
             about_view,
             active_downloads_count: 0,
-            total_speed_bps: 0.0,
+            total_speed_label: "0 B/s".to_owned(),
+            jobs_status_sig: Vec::new(),
             _subscriptions: vec![sub_settings, sub_capture, sub_queued, sub_license],
         }
     }
@@ -286,7 +316,7 @@ impl VsdApp {
 
 impl Render for VsdApp {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let settings = cx.global::<SettingsGlobal>().0.clone();
+        let download_dir = cx.global::<SettingsGlobal>().0.effective_download_dir();
 
         let title_bar = TitleBar::new().child(
             h_flex()
@@ -327,10 +357,7 @@ impl Render for VsdApp {
                                     .ghost()
                                     .xsmall()
                                     .icon(Icon::new(LucideIcon::Download))
-                                    .label(format!(
-                                        "{}/s",
-                                        format_bytes(self.total_speed_bps.max(0.0) as usize)
-                                    ))
+                                    .label(self.total_speed_label.clone())
                                     .on_click(cx.listener(|this, _, _, cx| {
                                         this.active_section = ActiveSection::Downloads;
                                         cx.notify();
@@ -350,7 +377,6 @@ impl Render for VsdApp {
             ActiveSection::About => self.about_view.clone().into_any_element(),
         };
 
-        let page_id = SharedString::from(format!("active-page-{:?}", self.active_section));
         let animated_content = page_enter(
             div()
                 .size_full()
@@ -358,7 +384,7 @@ impl Render for VsdApp {
                 .flex_col()
                 .min_h_0()
                 .child(main_view),
-            page_id,
+            self.active_section.page_id(),
             cx,
         );
 
@@ -376,8 +402,6 @@ impl Render for VsdApp {
                     .bg(cx.theme().background)
                     .child(animated_content),
             );
-
-        let download_dir = settings.effective_download_dir();
 
         let status_left = h_flex().items_center().child(
             div()

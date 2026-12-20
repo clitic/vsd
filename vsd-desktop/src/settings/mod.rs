@@ -1,4 +1,5 @@
 mod controls;
+mod sections;
 mod view;
 
 pub use view::SettingsView;
@@ -20,23 +21,33 @@ use vsd::{
     },
 };
 
+use crate::util::{atomic_write_json, is_pair_configured, non_empty_path, non_empty_str};
+
+pub const MIN_THREADS: u8 = 1;
+pub const MAX_THREADS: u8 = 16;
+pub const MIN_RETRIES: u8 = 1;
+pub const MAX_RETRIES: u8 = 20;
+pub const MIN_CONCURRENT_DOWNLOADS: u8 = 1;
+pub const MAX_CONCURRENT_DOWNLOADS: u8 = 5;
+
 /// Application settings stored in GPUI global state so views and the Settings
 /// screen stay synchronized without tight coupling.
 pub struct SettingsGlobal(pub AppSettings);
 
 impl Global for SettingsGlobal {}
 
-/// Update `SettingsGlobal` and persist settings to disk.
+/// Update `SettingsGlobal` and persist settings to disk when the value changed.
 pub fn update_and_save_settings<F>(cx: &mut App, mutate: F) -> Result<(), String>
 where
     F: FnOnce(&mut AppSettings),
 {
-    let updated = {
-        let global = cx.global_mut::<SettingsGlobal>();
-        mutate(&mut global.0);
-        global.0.clone()
-    };
-    let save_res = save_settings(&updated);
+    let mut next = cx.global::<SettingsGlobal>().0.clone();
+    mutate(&mut next);
+    if next == cx.global::<SettingsGlobal>().0 {
+        return Ok(());
+    }
+    cx.global_mut::<SettingsGlobal>().0 = next.clone();
+    let save_res = save_settings(&next);
     cx.refresh_windows();
     save_res
 }
@@ -82,16 +93,16 @@ impl Default for AppSettings {
     }
 }
 
-pub fn resolve_ffmpeg_path(configured: Option<&PathBuf>) -> Option<PathBuf> {
-    configured
-        .filter(|p| !p.as_os_str().is_empty() && p.exists())
-        .cloned()
+pub fn resolve_ffmpeg_path(configured: Option<&Path>) -> Option<PathBuf> {
+    non_empty_path(configured)
+        .filter(|p| p.exists())
+        .map(Path::to_path_buf)
         .or_else(vsd::find_ffmpeg)
 }
 
 impl AppSettings {
     pub fn resolved_ffmpeg(&self) -> Option<PathBuf> {
-        resolve_ffmpeg_path(self.ffmpeg_path.as_ref())
+        resolve_ffmpeg_path(self.ffmpeg_path.as_deref())
     }
 
     pub fn effective_download_dir(&self) -> PathBuf {
@@ -102,8 +113,31 @@ impl AppSettings {
         }
     }
 
+    pub fn effective_threads(&self) -> u8 {
+        self.threads.clamp(MIN_THREADS, MAX_THREADS)
+    }
+
+    pub fn effective_retries(&self) -> u8 {
+        self.retries.clamp(MIN_RETRIES, MAX_RETRIES)
+    }
+
     pub fn effective_max_concurrent_downloads(&self) -> usize {
-        self.max_concurrent_downloads.clamp(1, 5) as usize
+        self.max_concurrent_downloads
+            .clamp(MIN_CONCURRENT_DOWNLOADS, MAX_CONCURRENT_DOWNLOADS) as usize
+    }
+
+    pub fn has_widevine_config(&self) -> bool {
+        is_pair_configured(
+            self.widevine_url.as_deref(),
+            self.widevine_device.as_deref(),
+        )
+    }
+
+    pub fn has_playready_config(&self) -> bool {
+        is_pair_configured(
+            self.playready_url.as_deref(),
+            self.playready_device.as_deref(),
+        )
     }
 }
 
@@ -134,13 +168,7 @@ pub fn load_settings() -> AppSettings {
 }
 
 pub fn save_settings(settings: &AppSettings) -> Result<(), String> {
-    let path = settings_file_path();
-    if let Some(parent) = path.parent() {
-        fs::create_dir_all(parent).map_err(|e| format!("Failed to create settings folder: {e}"))?;
-    }
-    let json = serde_json::to_string_pretty(settings)
-        .map_err(|e| format!("Failed to serialize settings: {e}"))?;
-    fs::write(path, json).map_err(|e| format!("Failed to write settings file: {e}"))
+    atomic_write_json(&settings_file_path(), settings)
 }
 
 pub fn parse_headers_lines(input: &str) -> Result<Vec<(String, String)>, String> {
@@ -212,7 +240,7 @@ fn parse_header_map(headers: &[(String, String)]) -> Result<HeaderMap, String> {
 
 /// Validate and trim an optional proxy URL string.
 pub fn validate_proxy_url(proxy: Option<&str>) -> Result<Option<String>, String> {
-    let Some(proxy_url) = proxy.map(str::trim).filter(|p| !p.is_empty()) else {
+    let Some(proxy_url) = non_empty_str(proxy) else {
         return Ok(None);
     };
     Proxy::all(proxy_url)
@@ -235,18 +263,14 @@ pub fn build_http_client(
     let jar = Jar::default();
     let mut has_cookies = false;
 
-    if let Some(path) = cookies_file
-        && !path.as_os_str().is_empty()
-    {
+    if let Some(path) = non_empty_path(cookies_file) {
         let raw = fs::read(path)
             .map_err(|e| format!("Failed to read cookies file '{}': {e}", path.display()))?;
         add_cookies_to_jar(&jar, &raw)?;
         has_cookies = true;
     }
 
-    if let Some(netscape) = cookies_netscape
-        && !netscape.trim().is_empty()
-    {
+    if let Some(netscape) = non_empty_str(cookies_netscape) {
         add_cookies_to_jar(&jar, netscape.as_bytes())?;
         has_cookies = true;
     }

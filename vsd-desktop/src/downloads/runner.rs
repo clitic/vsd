@@ -13,15 +13,18 @@ use vsd::{
 };
 
 use super::{
-    manager::{spawn_scheduled_jobs, take_next_schedulable_jobs},
     model::{
-        DownloadJobSnapshot, DownloadManagerEvent, DownloadStatus, SharedStore,
-        StreamDownloadStatus,
+        DownloadJobSnapshot, DownloadManagerEvent, DownloadStatus, SchedulableJob, SharedStore,
+        StreamDownloadStatus, settle_job,
     },
+    scheduler::{spawn_scheduled_jobs, take_next_schedulable_jobs},
 };
 use crate::{
     muxer::{MuxPlan, clean_temp_dir, format_download_target, run_ffmpeg_mux},
-    settings::{build_http_client, resolve_ffmpeg_path},
+    settings::{
+        MAX_RETRIES, MAX_THREADS, MIN_RETRIES, MIN_THREADS, build_http_client, resolve_ffmpeg_path,
+    },
+    util::non_empty_str,
 };
 
 struct GuardedProgress {
@@ -40,9 +43,10 @@ impl ProgressCallback for GuardedProgress {
             return;
         }
         let mut guard = self.store.lock().unwrap();
-        let Some(job) = guard.jobs.iter_mut().find(|j| j.id == self.job_id) else {
+        let Some(record) = guard.jobs.iter_mut().find(|r| r.snapshot.id == self.job_id) else {
             return;
         };
+        let job = &mut record.snapshot;
         if matches!(job.status, DownloadStatus::Pausing | DownloadStatus::Paused) {
             return;
         }
@@ -92,29 +96,19 @@ impl Drop for ActiveJobGuard {
         };
         guard.active_tokens.remove(&self.id);
         let cancelled = self.token.is_cancelled();
-        if let Some(job) = guard.jobs.iter_mut().find(|j| j.id == self.id)
-            && job.status.is_active()
+        if let Some(record) = guard.jobs.iter_mut().find(|r| r.snapshot.id == self.id)
+            && record.snapshot.status.is_active()
         {
-            job.status = if cancelled {
-                DownloadStatus::Paused
+            let (status, stream_status, err) = if cancelled {
+                (DownloadStatus::Paused, StreamDownloadStatus::Paused, None)
             } else {
-                DownloadStatus::Failed
+                (
+                    DownloadStatus::Failed,
+                    StreamDownloadStatus::Failed,
+                    Some(format!("Download aborted for '{}'.", self.fallback_title)),
+                )
             };
-            job.speed_bps = 0.0;
-            job.eta_seconds = 0;
-            job.error =
-                (!cancelled).then(|| format!("Download aborted for '{}'.", self.fallback_title));
-            for s in &mut job.streams {
-                if s.status == StreamDownloadStatus::Downloading {
-                    s.status = if cancelled {
-                        StreamDownloadStatus::Paused
-                    } else {
-                        StreamDownloadStatus::Failed
-                    };
-                    s.speed_bps = 0.0;
-                    s.eta_seconds = 0;
-                }
-            }
+            settle_job(&mut record.snapshot, status, stream_status, err, None);
         }
         guard.emit(true);
     }
@@ -159,7 +153,8 @@ fn mark_stream_completed(
     recompute: bool,
 ) {
     let mut guard = store.lock().unwrap();
-    if let Some(job) = guard.jobs.iter_mut().find(|j| j.id == job_id) {
+    if let Some(record) = guard.jobs.iter_mut().find(|r| r.snapshot.id == job_id) {
+        let job = &mut record.snapshot;
         if let Some(s) = job.streams.get_mut(stream_ix) {
             s.status = StreamDownloadStatus::Completed;
             s.percent = 100.0;
@@ -176,53 +171,46 @@ fn mark_stream_completed(
     guard.emit(true);
 }
 
-pub(super) async fn run_download_job(
-    id: u64,
-    initial: DownloadJobSnapshot,
-    token: CancellationToken,
-    done_tx: oneshot::Sender<()>,
-    store: SharedStore,
-) {
+pub(super) async fn run_download_job(scheduled: SchedulableJob, store: SharedStore) {
+    let id = scheduled.id;
+    let token = scheduled.token;
+    let req = scheduled.request;
+    let temp_dir = scheduled.temp_dir;
+    let mux_plan = scheduled.mux_plan;
+    let base_elapsed = scheduled.elapsed_secs;
+    let job_started = Instant::now();
+
     let mut job_guard = ActiveJobGuard {
         id,
-        fallback_title: initial.title.clone(),
+        fallback_title: scheduled.title,
         token: token.clone(),
         store: store.clone(),
-        _done_tx: done_tx,
+        _done_tx: scheduled.done_tx,
         completed: false,
     };
-    let req = initial.request.clone();
-    let temp_dir = initial.temp_dir.clone();
-    let mux_plan = initial.mux_plan.clone();
-    let base_elapsed = initial.elapsed_secs;
-    let job_started = Instant::now();
 
     let mut finish_with_error = |err_msg: String, cancelled: bool| {
         job_guard.completed = true;
         let batch = {
             let mut guard = store.lock().unwrap();
             guard.active_tokens.remove(&id);
-            if let Some(job) = guard.jobs.iter_mut().find(|j| j.id == id) {
-                job.status = if cancelled {
-                    DownloadStatus::Paused
+            if let Some(record) = guard.jobs.iter_mut().find(|r| r.snapshot.id == id) {
+                let (status, stream_status, err) = if cancelled {
+                    (DownloadStatus::Paused, StreamDownloadStatus::Paused, None)
                 } else {
-                    DownloadStatus::Failed
+                    (
+                        DownloadStatus::Failed,
+                        StreamDownloadStatus::Failed,
+                        Some(err_msg),
+                    )
                 };
-                job.speed_bps = 0.0;
-                job.eta_seconds = 0;
-                job.elapsed_secs = base_elapsed + job_started.elapsed().as_secs();
-                job.error = if cancelled { None } else { Some(err_msg) };
-                for s in &mut job.streams {
-                    if s.status == StreamDownloadStatus::Downloading {
-                        s.status = if cancelled {
-                            StreamDownloadStatus::Paused
-                        } else {
-                            StreamDownloadStatus::Failed
-                        };
-                        s.speed_bps = 0.0;
-                        s.eta_seconds = 0;
-                    }
-                }
+                settle_job(
+                    &mut record.snapshot,
+                    status,
+                    stream_status,
+                    err,
+                    Some(base_elapsed + job_started.elapsed().as_secs()),
+                );
             }
             let batch = take_next_schedulable_jobs(&mut guard);
             guard.emit(true);
@@ -252,16 +240,11 @@ pub(super) async fn run_download_job(
     let mut dl = PlaylistDownloader::new(&client)
         .decrypt(req.decrypt)
         .directory(&temp_dir)
-        .keys(req.keys.clone())
-        .retries(req.retries.clamp(1, 20))
-        .threads(req.threads.clamp(1, 16));
+        .keys(req.keys)
+        .retries(req.retries.clamp(MIN_RETRIES, MAX_RETRIES))
+        .threads(req.threads.clamp(MIN_THREADS, MAX_THREADS));
 
-    if let Some(query) = req
-        .query
-        .as_deref()
-        .map(str::trim)
-        .filter(|q| !q.is_empty())
-    {
+    if let Some(query) = non_empty_str(req.query.as_deref()) {
         dl = dl.query(query);
     }
     let config = dl.get_config().clone();
@@ -273,8 +256,8 @@ pub(super) async fn run_download_job(
             finish_with_error("Download paused.".to_owned(), true);
             return;
         }
-        if let Some(job) = guard.jobs.iter_mut().find(|j| j.id == id) {
-            job.status = DownloadStatus::Downloading;
+        if let Some(record) = guard.jobs.iter_mut().find(|r| r.snapshot.id == id) {
+            record.snapshot.status = DownloadStatus::Downloading;
         }
         guard.emit(true);
     }
@@ -289,8 +272,8 @@ pub(super) async fn run_download_job(
                 finish_with_error("Download paused.".to_owned(), true);
                 return;
             }
-            if let Some(job) = guard.jobs.iter_mut().find(|j| j.id == id)
-                && let Some(s) = job.streams.get_mut(ix)
+            if let Some(record) = guard.jobs.iter_mut().find(|r| r.snapshot.id == id)
+                && let Some(s) = record.snapshot.streams.get_mut(ix)
             {
                 s.status = StreamDownloadStatus::Downloading;
             }
@@ -355,7 +338,7 @@ pub(super) async fn run_download_job(
 
     let final_output = match &mux_plan {
         MuxPlan::Mux { output_path, .. } => {
-            let Some(ffmpeg_bin) = resolve_ffmpeg_path(req.ffmpeg_path.as_ref()) else {
+            let Some(ffmpeg_bin) = resolve_ffmpeg_path(req.ffmpeg_path.as_deref()) else {
                 finish_with_error(
                     "ffmpeg could not be located. Install ffmpeg or configure its path in Settings."
                         .to_owned(),
@@ -371,10 +354,10 @@ pub(super) async fn run_download_job(
                     finish_with_error("Download paused.".to_owned(), true);
                     return;
                 }
-                if let Some(job) = guard.jobs.iter_mut().find(|j| j.id == id) {
-                    job.status = DownloadStatus::Muxing;
-                    job.speed_bps = 0.0;
-                    job.eta_seconds = 0;
+                if let Some(record) = guard.jobs.iter_mut().find(|r| r.snapshot.id == id) {
+                    record.snapshot.status = DownloadStatus::Muxing;
+                    record.snapshot.speed_bps = 0.0;
+                    record.snapshot.eta_seconds = 0;
                 }
                 guard.emit(true);
             }
@@ -399,13 +382,14 @@ pub(super) async fn run_download_job(
     let (batch, events_tx) = {
         let mut guard = store.lock().unwrap();
         guard.active_tokens.remove(&id);
-        if let Some(job) = guard.jobs.iter_mut().find(|j| j.id == id) {
+        if let Some(record) = guard.jobs.iter_mut().find(|r| r.snapshot.id == id) {
+            let job = &mut record.snapshot;
             job.status = DownloadStatus::Completed;
             job.overall_percent = 100.0;
             job.speed_bps = 0.0;
             job.eta_seconds = 0;
             job.elapsed_secs = base_elapsed + job_started.elapsed().as_secs();
-            job.output_path = Some(final_output.clone());
+            job.output_path = Some(final_output);
             job.error = None;
         }
         let batch = take_next_schedulable_jobs(&mut guard);

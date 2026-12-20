@@ -7,7 +7,11 @@ mod streams;
 
 pub use playlist::format_stream_label;
 
-use std::{collections::BTreeSet, path::PathBuf, sync::Arc};
+use std::{
+    collections::{BTreeSet, HashMap},
+    path::PathBuf,
+    sync::Arc,
+};
 
 use gpui_kit::{
     App, AppContext as _, Context, Entity, EventEmitter, InteractiveElement as _, IntoElement,
@@ -25,11 +29,24 @@ use self::playlist::{LoadedPlaylist, StreamSummary};
 use crate::{
     app::{DownloadQueuedEvent, SaveToLicenseEvent},
     downloads::DownloadManager,
-    drm::{EncryptionSummary, summarize_selected_encryption},
-    muxer::{MuxPlan, compute_selection_hash, evaluate_mux_plan, format_download_target},
-    settings::{SettingsGlobal, format_headers_lines, merge_headers},
+    drm::{EncryptionSummary, parse_keys_str, summarize_selected_encryption},
+    muxer::{
+        MuxPlan, compute_selection_hash, default_container_ext, evaluate_mux_plan,
+        format_download_target, validate_custom_output_filename,
+    },
+    settings::{SettingsGlobal, format_headers_lines, merge_headers, parse_headers_lines},
+    util::{non_empty_string, opt_path_string},
     widgets::page_header,
 };
+
+#[derive(Default)]
+struct OutputState {
+    mux_possible: bool,
+    mux_plan: Option<MuxPlan>,
+    ext_error: Option<String>,
+    decrypt_conflict: Option<String>,
+    encrypted_conflict: Option<String>,
+}
 
 pub struct SaveView {
     download_manager: Arc<DownloadManager>,
@@ -44,6 +61,7 @@ pub struct SaveView {
     // Inline extra request options (collapsed by default inside source card)
     options_open: bool,
     headers_input: Entity<TextareaState>,
+    headers_error: Option<String>,
     cookies_file_input: Entity<InputState>,
     last_default_cookies: Option<PathBuf>,
     last_download_dir: PathBuf,
@@ -57,10 +75,11 @@ pub struct SaveView {
     attached_headers_count: usize,
     attached_cookies_netscape: Option<(String, usize)>,
 
-    // Manual DRM keys input
+    // Manual DRM keys input and cached parse state
     manual_keys_input: Entity<TextareaState>,
+    manual_keys_result: Option<Result<HashMap<String, String>, String>>,
 
-    // Loaded playlist & stream state
+    // Loaded playlist & cached derived stream/output state
     loading_playlist: bool,
     load_error: Option<String>,
     loaded: Option<LoadedPlaylist>,
@@ -68,6 +87,8 @@ pub struct SaveView {
     stream_summaries: Vec<StreamSummary>,
     selected_indices: BTreeSet<usize>,
     default_selected_indices: BTreeSet<usize>,
+    encryption_summary: EncryptionSummary,
+    output_state: OutputState,
 
     _subscriptions: Vec<gpui_kit::Subscription>,
 }
@@ -81,10 +102,13 @@ impl SaveView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        let settings = cx.global::<SettingsGlobal>().0.clone();
+        let settings = &cx.global::<SettingsGlobal>().0;
         let initial_ffmpeg_path = settings.ffmpeg_path.clone();
         let initial_ffmpeg_available = settings.resolved_ffmpeg().is_some();
+        let initial_download_dir = settings.effective_download_dir();
+        let initial_cookies = settings.defaults.cookies_file.clone();
         let default_headers = format_headers_lines(&settings.defaults.headers);
+        let headers_error = parse_headers_lines(&default_headers).err();
 
         let url_input = cx.new(|cx| {
             InputState::new(window, cx)
@@ -102,14 +126,7 @@ impl SaveView {
         let cookies_file_input = cx.new(|cx| {
             InputState::new(window, cx)
                 .placeholder("Path to Netscape cookies.txt")
-                .default_value(
-                    settings
-                        .defaults
-                        .cookies_file
-                        .as_ref()
-                        .map(|p| p.display().to_string())
-                        .unwrap_or_default(),
-                )
+                .default_value(opt_path_string(initial_cookies.as_deref()))
         });
         let query_input =
             cx.new(|cx| InputState::new(window, cx).placeholder("key=value&token=abc123"));
@@ -139,6 +156,7 @@ impl SaveView {
                     if !this.output_user_edited && this.loaded.is_some() {
                         this.output_user_edited = true;
                     }
+                    this.refresh_output_state(cx);
                     cx.notify();
                 }
             },
@@ -146,8 +164,9 @@ impl SaveView {
         let sub_headers = cx.subscribe_in(
             &headers_input,
             window,
-            |_this, _, event: &InputEvent, _window, cx| {
+            |this, input, event: &InputEvent, _window, cx| {
                 if matches!(event, InputEvent::Change) {
+                    this.headers_error = parse_headers_lines(&input.read(cx).value()).err();
                     cx.notify();
                 }
             },
@@ -155,13 +174,44 @@ impl SaveView {
         let sub_keys = cx.subscribe_in(
             &manual_keys_input,
             window,
-            |_this, _, event: &InputEvent, _window, cx| {
+            |this, input, event: &InputEvent, _window, cx| {
                 if matches!(event, InputEvent::Change) {
+                    let raw = input.read(cx).value().to_string();
+                    this.manual_keys_result = if raw.trim().is_empty() {
+                        None
+                    } else {
+                        Some(parse_keys_str(&raw))
+                    };
                     cx.notify();
                 }
             },
         );
-        let sub_settings = cx.observe_global::<SettingsGlobal>(|_, cx| {
+        let sub_settings = cx.observe_global_in::<SettingsGlobal>(window, |this, window, cx| {
+            let settings = &cx.global::<SettingsGlobal>().0;
+            let current_default = settings.defaults.cookies_file.clone();
+            let current_download_dir = settings.effective_download_dir();
+            let current_ffmpeg_path = settings.ffmpeg_path.clone();
+            let ffmpeg_path_changed = this.last_ffmpeg_path != current_ffmpeg_path;
+            let resolved_ffmpeg_available =
+                ffmpeg_path_changed.then(|| settings.resolved_ffmpeg().is_some());
+
+            sync_default_cookies_input(
+                &this.cookies_file_input,
+                &mut this.last_default_cookies,
+                current_default,
+                window,
+                cx,
+            );
+
+            let dir_changed = this.last_download_dir != current_download_dir;
+            if let Some(available) = resolved_ffmpeg_available {
+                this.last_ffmpeg_path = current_ffmpeg_path;
+                this.ffmpeg_available = available;
+            }
+            if dir_changed || ffmpeg_path_changed {
+                this.last_download_dir = current_download_dir;
+                this.sync_default_output_name(window, cx);
+            }
             cx.notify();
         });
 
@@ -174,9 +224,10 @@ impl SaveView {
             stashed_output_name: None,
             options_open: false,
             headers_input,
+            headers_error,
             cookies_file_input,
-            last_default_cookies: settings.defaults.cookies_file.clone(),
-            last_download_dir: settings.effective_download_dir(),
+            last_default_cookies: initial_cookies,
+            last_download_dir: initial_download_dir,
             last_ffmpeg_path: initial_ffmpeg_path,
             ffmpeg_available: initial_ffmpeg_available,
             query_input,
@@ -185,6 +236,7 @@ impl SaveView {
             attached_headers_count: 0,
             attached_cookies_netscape: None,
             manual_keys_input,
+            manual_keys_result: None,
             loading_playlist: false,
             load_error: None,
             loaded: None,
@@ -192,8 +244,19 @@ impl SaveView {
             stream_summaries: Vec::new(),
             selected_indices: BTreeSet::new(),
             default_selected_indices: BTreeSet::new(),
+            encryption_summary: EncryptionSummary::default(),
+            output_state: OutputState::default(),
             _subscriptions: vec![sub_url, sub_out, sub_headers, sub_keys, sub_settings],
         }
+    }
+
+    /// Re-check disk and active-job conflicts when job membership or statuses change.
+    pub fn refresh_conflicts(&mut self, cx: &mut Context<Self>) {
+        if self.loaded.is_none() {
+            return;
+        }
+        self.refresh_output_state(cx);
+        cx.notify();
     }
 
     /// Receive URL + headers + captured browser cookies from `CaptureView` and
@@ -210,6 +273,7 @@ impl SaveView {
         let defaults = &cx.global::<SettingsGlobal>().0.defaults;
         let merged_headers = merge_headers(&defaults.headers, &headers);
         let formatted_headers = format_headers_lines(&merged_headers);
+        self.headers_error = parse_headers_lines(&formatted_headers).err();
 
         self.url_input
             .update(cx, |s, cx| s.set_value(url, window, cx));
@@ -236,13 +300,25 @@ impl SaveView {
         self.load_playlist(window, cx);
     }
 
+    fn refresh_selection_state(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.encryption_summary = if let Some(loaded) = &self.loaded {
+            summarize_selected_encryption(
+                &loaded.encryption_infos,
+                self.selected_indices.iter().copied(),
+            )
+        } else {
+            EncryptionSummary::default()
+        };
+        self.sync_default_output_name(window, cx);
+    }
+
     fn sync_default_output_name(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.loaded.is_none() {
+            self.output_state = OutputState::default();
             return;
         }
-        let selected = self.selected_streams();
-        let settings = &cx.global::<SettingsGlobal>().0;
-        let download_dir = settings.effective_download_dir();
+        let selected = self.selected_stream_refs();
+        let download_dir = cx.global::<SettingsGlobal>().0.effective_download_dir();
 
         let mux_plan = if selected.is_empty() {
             None
@@ -268,15 +344,14 @@ impl SaveView {
                             s.set_value(val, window, cx);
                         }
                     });
-                    return;
+                } else {
+                    self.stashed_output_name = None;
+                    self.output_input.update(cx, |s, cx| {
+                        s.set_placeholder(output_filename.clone(), window, cx);
+                        s.set_value(output_filename, window, cx);
+                    });
+                    self.output_user_edited = false;
                 }
-
-                self.stashed_output_name = None;
-                self.output_input.update(cx, |s, cx| {
-                    s.set_placeholder(output_filename.clone(), window, cx);
-                    s.set_value(output_filename, window, cx);
-                });
-                self.output_user_edited = false;
             }
             other => {
                 let placeholder = match &other {
@@ -301,59 +376,69 @@ impl SaveView {
                 });
             }
         }
+        self.refresh_output_state(cx);
     }
 
-    fn selected_streams(&self) -> Vec<MediaPlaylist> {
-        let Some(loaded) = &self.loaded else {
-            return Vec::new();
-        };
-        self.selected_indices
-            .iter()
-            .filter_map(|ix| loaded.master.streams.get(*ix).cloned())
-            .collect()
-    }
-
-    fn selected_vec(&self) -> Vec<usize> {
-        self.selected_indices.iter().copied().collect()
-    }
-
-    fn current_mux_plan(&self, cx: &App) -> Option<MuxPlan> {
-        let selected = self.selected_streams();
-        if selected.is_empty() {
-            return None;
+    fn refresh_output_state(&mut self, cx: &App) {
+        if self.loaded.is_none() {
+            self.output_state = OutputState::default();
+            return;
         }
-        let settings = &cx.global::<SettingsGlobal>().0;
-        let download_dir = settings.effective_download_dir();
+        let selected = self.selected_stream_refs();
+        if selected.is_empty() {
+            self.output_state = OutputState::default();
+            return;
+        }
+        let download_dir = cx.global::<SettingsGlobal>().0.effective_download_dir();
+        let mux_possible = self.ffmpeg_available && default_container_ext(&selected).is_ok();
         let effective_merge = self.merge && self.ffmpeg_available;
         let user_out = if effective_merge {
             self.output_input.read(cx).value().to_string()
         } else {
             String::new()
         };
-        Some(evaluate_mux_plan(
-            &selected,
-            true,
-            effective_merge,
-            &download_dir,
-            &user_out,
-        ))
+        let mux_plan =
+            evaluate_mux_plan(&selected, true, effective_merge, &download_dir, &user_out);
+        let will_mux = mux_plan.will_mux();
+        let ext_error = if will_mux {
+            validate_custom_output_filename(&user_out).err()
+        } else {
+            None
+        };
+        let decrypt_conflict = if ext_error.is_none() {
+            self.download_manager
+                .check_download_conflict(&selected, &mux_plan, &download_dir)
+        } else {
+            None
+        };
+        let encrypted_conflict = if will_mux {
+            self.download_manager
+                .check_download_conflict(&selected, &MuxPlan::NoMux, &download_dir)
+        } else {
+            decrypt_conflict.clone()
+        };
+
+        self.output_state = OutputState {
+            mux_possible,
+            mux_plan: Some(mux_plan),
+            ext_error,
+            decrypt_conflict,
+            encrypted_conflict,
+        };
     }
 
-    fn encryption_summary(&self) -> EncryptionSummary {
+    fn selected_stream_refs(&self) -> Vec<&MediaPlaylist> {
         let Some(loaded) = &self.loaded else {
-            return EncryptionSummary::default();
+            return Vec::new();
         };
-        let indices = self.selected_vec();
-        summarize_selected_encryption(&loaded.encryption_infos, &indices)
+        self.selected_indices
+            .iter()
+            .filter_map(|ix| loaded.master.streams.get(*ix))
+            .collect()
     }
 
     fn collect_cookies(&self, cx: &App) -> (Option<PathBuf>, Option<String>) {
-        let path_str = self.cookies_file_input.read(cx).value().trim().to_string();
-        let file = if path_str.is_empty() {
-            None
-        } else {
-            Some(PathBuf::from(path_str))
-        };
+        let file = non_empty_string(&self.cookies_file_input.read(cx).value()).map(PathBuf::from);
         let netscape = self
             .attached_cookies_netscape
             .as_ref()
@@ -361,48 +446,10 @@ impl SaveView {
             .filter(|s| !s.trim().is_empty());
         (file, netscape)
     }
-
-    fn optional_non_empty(value: &str) -> Option<String> {
-        let trimmed = value.trim();
-        if trimmed.is_empty() {
-            None
-        } else {
-            Some(trimmed.to_string())
-        }
-    }
-
-    fn global_threads_retries(cx: &App) -> (u8, u8) {
-        let settings = &cx.global::<SettingsGlobal>().0;
-        (settings.threads.clamp(1, 16), settings.retries.clamp(1, 20))
-    }
 }
 
 impl Render for SaveView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let settings = &cx.global::<SettingsGlobal>().0;
-        let current_default = settings.defaults.cookies_file.clone();
-        let current_download_dir = settings.effective_download_dir();
-        let current_ffmpeg_path = settings.ffmpeg_path.clone();
-        let ffmpeg_path_changed = self.last_ffmpeg_path != current_ffmpeg_path;
-        let resolved_ffmpeg_available =
-            ffmpeg_path_changed.then(|| settings.resolved_ffmpeg().is_some());
-        sync_default_cookies_input(
-            &self.cookies_file_input,
-            &mut self.last_default_cookies,
-            current_default,
-            window,
-            cx,
-        );
-        let dir_changed = self.last_download_dir != current_download_dir;
-        if let Some(available) = resolved_ffmpeg_available {
-            self.last_ffmpeg_path = current_ffmpeg_path;
-            self.ffmpeg_available = available;
-        }
-        if dir_changed || ffmpeg_path_changed {
-            self.last_download_dir = current_download_dir;
-            self.sync_default_output_name(window, cx);
-        }
-
         let content = v_flex()
             .id("save-view-scroll")
             .size_full()
@@ -441,14 +488,8 @@ fn sync_default_cookies_input(
         return;
     }
 
-    let prev_str = last_default
-        .as_ref()
-        .map(|p| p.display().to_string())
-        .unwrap_or_default();
-    let next_str = current_default
-        .as_ref()
-        .map(|p| p.display().to_string())
-        .unwrap_or_default();
+    let prev_str = opt_path_string(last_default.as_deref());
+    let next_str = opt_path_string(current_default.as_deref());
     let current_val = input.read(cx).value().trim().to_string();
 
     if (current_val == prev_str || current_val.is_empty()) && current_val != next_str {

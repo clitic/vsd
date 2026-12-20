@@ -19,14 +19,13 @@ use vsd::{playlist::MediaType, progress::Eta};
 use super::{DownloadJobSnapshot, DownloadStatus, DownloadsView};
 use crate::{
     motion::card_enter,
-    widgets::{collapsible_section, format_bytes},
+    util::{format_bytes, split_hms},
+    widgets::{bordered_list, collapsible_section},
 };
 
 impl DownloadsView {
     fn format_elapsed(secs: u64) -> String {
-        let h = secs / 3600;
-        let m = (secs % 3600) / 60;
-        let s = secs % 60;
+        let (h, m, s) = split_hms(secs);
         if h > 0 {
             format!("{h}h {m:02}m {s:02}s")
         } else if m > 0 {
@@ -236,78 +235,73 @@ impl DownloadsView {
         };
         let stream_rows = Self::render_stream_rows(job, cx);
 
-        let card = GroupBox::new()
-            .id(SharedString::from(format!("job-card-{id}")))
-            .fill()
-            .child(
-                v_flex()
-                    .w_full()
-                    .min_w_0()
-                    .gap_3()
-                    .child(
-                        h_flex()
-                            .w_full()
-                            .min_w_0()
-                            .justify_between()
-                            .items_start()
-                            .gap_3()
-                            .child(
-                                v_flex()
-                                    .flex_1()
-                                    .min_w_0()
-                                    .gap_0p5()
-                                    .child(
-                                        h_flex()
-                                            .w_full()
-                                            .min_w_0()
-                                            .gap_2()
-                                            .items_center()
-                                            .child(
-                                                div()
-                                                    .min_w_0()
-                                                    .overflow_hidden()
-                                                    .whitespace_nowrap()
-                                                    .text_ellipsis()
-                                                    .text_sm()
-                                                    .font_semibold()
-                                                    .text_color(cx.theme().foreground)
-                                                    .child(job.title.clone()),
-                                            )
-                                            .when_some(Self::status_tag(job.status), |el, tag| {
-                                                el.child(
-                                                    div().flex_shrink_0().child(
-                                                        tag.small().child(job.status.label()),
-                                                    ),
-                                                )
-                                            }),
-                                    )
-                                    .child(
-                                        div()
-                                            .w_full()
-                                            .min_w_0()
-                                            .overflow_hidden()
-                                            .whitespace_nowrap()
-                                            .text_ellipsis()
-                                            .text_xs()
-                                            .text_color(cx.theme().muted_foreground)
-                                            .child(job.source_url.clone()),
-                                    ),
-                            )
-                            .child(
-                                h_flex()
-                                    .flex_shrink_0()
-                                    .gap_1()
-                                    .items_center()
-                                    .when(
-                                        matches!(
-                                            job.status,
-                                            DownloadStatus::Downloading | DownloadStatus::Queued
-                                        ),
-                                        |el| {
+        let card = GroupBox::new().id(("job-card", id)).fill().child(
+            v_flex()
+                .w_full()
+                .min_w_0()
+                .gap_3()
+                .child(
+                    h_flex()
+                        .w_full()
+                        .min_w_0()
+                        .justify_between()
+                        .items_start()
+                        .gap_3()
+                        .child(
+                            v_flex()
+                                .flex_1()
+                                .min_w_0()
+                                .gap_0p5()
+                                .child(
+                                    h_flex()
+                                        .w_full()
+                                        .min_w_0()
+                                        .gap_2()
+                                        .items_center()
+                                        .child(
+                                            div()
+                                                .min_w_0()
+                                                .overflow_hidden()
+                                                .whitespace_nowrap()
+                                                .text_ellipsis()
+                                                .text_sm()
+                                                .font_semibold()
+                                                .text_color(cx.theme().foreground)
+                                                .child(job.title.clone()),
+                                        )
+                                        .when_some(Self::status_tag(job.status), |el, tag| {
                                             el.child(
-                                                Button::new(SharedString::from(format!(
-                                                    "job-pause-{id}"
-                                                )))
+                                                div()
+                                                    .flex_shrink_0()
+                                                    .child(tag.small().child(job.status.label())),
+                                            )
+                                        }),
+                                )
+                                .child(
+                                    div()
+                                        .w_full()
+                                        .min_w_0()
+                                        .overflow_hidden()
+                                        .whitespace_nowrap()
+                                        .text_ellipsis()
+                                        .text_xs()
+                                        .text_color(cx.theme().muted_foreground)
+                                        .child(job.source_url.clone()),
+                                ),
+                        )
+                        .child(
+                            h_flex()
+                                .flex_shrink_0()
+                                .gap_1()
+                                .items_center()
+                                .when(
+                                    matches!(
+                                        job.status,
+                                        DownloadStatus::Downloading | DownloadStatus::Queued
+                                    ),
+                                    |el| {
+                                        el.child(
+                                            Button::new(("job-pause", id))
                                                 .ghost()
                                                 .small()
                                                 .icon(Icon::new(LucideIcon::Pause))
@@ -315,14 +309,12 @@ impl DownloadsView {
                                                 .on_click(cx.listener(move |this, _, _, _| {
                                                     this.download_manager.pause_job(id);
                                                 })),
-                                            )
-                                        },
-                                    )
-                                    .when(job.status.is_resumable(), |el| {
-                                        el.child(
-                                            Button::new(SharedString::from(format!(
-                                                "job-resume-{id}"
-                                            )))
+                                        )
+                                    },
+                                )
+                                .when(job.status.is_resumable(), |el| {
+                                    el.child(
+                                        Button::new(("job-resume", id))
                                             .ghost()
                                             .small()
                                             .icon(Icon::new(LucideIcon::Play))
@@ -336,71 +328,61 @@ impl DownloadsView {
                                                     );
                                                 }
                                             })),
-                                        )
-                                    })
-                                    .child(
-                                        Button::new(SharedString::from(format!("job-open-{id}")))
-                                            .ghost()
-                                            .small()
-                                            .icon(Icon::new(open_icon))
-                                            .accessibility_label(open_a11y)
-                                            .on_click(cx.listener(move |this, _, window, cx| {
-                                                this.open_job_target(id, window, cx);
-                                            })),
                                     )
-                                    .child(
-                                        Button::new(SharedString::from(format!("job-remove-{id}")))
-                                            .ghost()
-                                            .small()
-                                            .icon(Icon::new(LucideIcon::Trash))
-                                            .accessibility_label("Delete or remove download")
-                                            .on_click(cx.listener(move |this, _, window, cx| {
-                                                this.confirm_remove_job(id, window, cx);
-                                            })),
-                                    ),
-                            ),
+                                })
+                                .child(
+                                    Button::new(("job-open", id))
+                                        .ghost()
+                                        .small()
+                                        .icon(Icon::new(open_icon))
+                                        .accessibility_label(open_a11y)
+                                        .on_click(cx.listener(move |this, _, window, cx| {
+                                            this.open_job_target(id, window, cx);
+                                        })),
+                                )
+                                .child(
+                                    Button::new(("job-remove", id))
+                                        .ghost()
+                                        .small()
+                                        .icon(Icon::new(LucideIcon::Trash))
+                                        .accessibility_label("Delete or remove download")
+                                        .on_click(cx.listener(move |this, _, window, cx| {
+                                            this.confirm_remove_job(id, window, cx);
+                                        })),
+                                ),
+                        ),
+                )
+                .child(Self::render_progress_stack(job, cx))
+                .child(Self::render_job_stats(job, cx))
+                .when_some(job.error.as_ref(), |el, err| {
+                    el.child(
+                        Alert::error(SharedString::from(format!("job-err-{id}")), err.clone())
+                            .with_size(Size::Small),
                     )
-                    .child(Self::render_progress_stack(job, cx))
-                    .child(Self::render_job_stats(job, cx))
-                    .when_some(job.error.as_ref(), |el, err| {
-                        el.child(
-                            Alert::error(SharedString::from(format!("job-err-{id}")), err.clone())
-                                .with_size(Size::Small),
-                        )
-                    })
-                    .when(!stream_rows.is_empty(), |el| {
-                        let stream_count = stream_rows.len();
-                        let list_box = v_flex()
-                            .w_full()
-                            .min_w_0()
-                            .pt_3()
-                            .child(
-                                v_flex()
-                                    .w_full()
-                                    .min_w_0()
-                                    .overflow_hidden()
-                                    .rounded(cx.theme().radius)
-                                    .border_1()
-                                    .border_color(cx.theme().border)
-                                    .bg(cx.theme().background)
-                                    .children(stream_rows),
-                            )
-                            .into_any_element();
+                })
+                .when(!stream_rows.is_empty(), |el| {
+                    let stream_count = stream_rows.len();
+                    let list_box = v_flex()
+                        .w_full()
+                        .min_w_0()
+                        .pt_3()
+                        .child(bordered_list(stream_rows, cx))
+                        .into_any_element();
 
-                        el.child(collapsible_section(
-                            format!("Streams ({stream_count})"),
-                            SharedString::from(format!("job-streams-toggle-{id}")),
-                            SharedString::from(format!("job-streams-col-{id}")),
-                            expanded,
-                            cx.listener(move |this, _, _, cx| {
-                                this.toggle_expand(id, cx);
-                            }),
-                            list_box,
-                            cx,
-                        ))
-                    }),
-            );
+                    el.child(collapsible_section(
+                        format!("Streams ({stream_count})"),
+                        SharedString::from(format!("job-streams-toggle-{id}")),
+                        SharedString::from(format!("job-streams-col-{id}")),
+                        expanded,
+                        cx.listener(move |this, _, _, cx| {
+                            this.toggle_expand(id, cx);
+                        }),
+                        list_box,
+                        cx,
+                    ))
+                }),
+        );
 
-        card_enter(card, SharedString::from(format!("dl-card-{id}")), cx)
+        card_enter(card, ("dl-card", id), cx)
     }
 }

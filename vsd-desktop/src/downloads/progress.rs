@@ -1,5 +1,5 @@
 use gpui_kit::{
-    AnyElement, App, Hsla, IntoElement, ParentElement, SharedString, Styled,
+    AnyElement, App, Hsla, IntoElement, ParentElement, Styled,
     assets::IconName as LucideIcon,
     component::{
         ActiveTheme as _, Icon, Sizable as _, Size, StyledExt as _, h_flex, progress::Progress,
@@ -125,7 +125,7 @@ impl DownloadsView {
                     ),
             )
             .child(
-                Progress::new(SharedString::from(format!("job-overall-prog-{id}")))
+                Progress::new(("job-overall-prog", id))
                     .value(job.overall_percent)
                     .loading(is_muxing)
                     .color(overall_color)
@@ -232,7 +232,7 @@ impl DownloadsView {
                             ),
                     )
                     .child(
-                        Progress::new(SharedString::from(format!("job-stream-subprog-{id}")))
+                        Progress::new(("job-stream-subprog", id))
                             .value(sub_percent)
                             .color(sub_color)
                             .accessibility_label("Per-stream download progress")

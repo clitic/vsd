@@ -11,7 +11,7 @@ use vsd::{
     tokio_util::sync::CancellationToken,
 };
 
-use crate::{muxer::MuxPlan, settings::data_dir_path};
+use crate::{muxer::MuxPlan, settings::data_dir_path, util::atomic_write_json};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub enum DownloadStatus {
@@ -91,6 +91,8 @@ pub struct DownloadJobRequest {
     pub ffmpeg_path: Option<PathBuf>,
 }
 
+/// Lightweight UI-facing job state emitted on progress updates without cloning
+/// heavy `DownloadJobRequest` payloads (playlists, segments, headers, keys).
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct DownloadJobSnapshot {
     pub id: u64,
@@ -108,6 +110,15 @@ pub struct DownloadJobSnapshot {
     pub output_path: Option<PathBuf>,
     pub streams: Vec<StreamProgressSnapshot>,
     pub error: Option<String>,
+    #[serde(skip)]
+    pub download_dir: PathBuf,
+}
+
+/// Full persisted record matching the historical `downloads.json` flat layout.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub(super) struct JobRecord {
+    #[serde(flatten)]
+    pub snapshot: DownloadJobSnapshot,
     pub request: DownloadJobRequest,
 }
 
@@ -124,7 +135,7 @@ pub(super) struct JobControl {
 
 pub(super) struct StoreInner {
     pub next_id: u64,
-    pub jobs: Vec<DownloadJobSnapshot>,
+    pub jobs: Vec<JobRecord>,
     pub active_tokens: HashMap<u64, JobControl>,
     pub max_concurrent: usize,
     pub events_tx: mpsc::UnboundedSender<DownloadManagerEvent>,
@@ -132,23 +143,60 @@ pub(super) struct StoreInner {
 }
 
 impl StoreInner {
+    pub fn snapshot_list(&self) -> Vec<DownloadJobSnapshot> {
+        self.jobs.iter().map(|r| r.snapshot.clone()).collect()
+    }
+
     pub fn emit(&self, persist: bool) {
-        let snapshots = self.jobs.clone();
         let _ = self
             .events_tx
-            .send(DownloadManagerEvent::JobsChanged(snapshots));
+            .send(DownloadManagerEvent::JobsChanged(self.snapshot_list()));
         if persist {
             let _ = self.persist_tx.try_send(());
         }
     }
 }
 
-pub(super) type SchedulableJob = (
-    u64,
-    DownloadJobSnapshot,
-    CancellationToken,
-    oneshot::Sender<()>,
-);
+pub(super) fn settle_active_streams(
+    job: &mut DownloadJobSnapshot,
+    target_status: StreamDownloadStatus,
+) {
+    for stream in &mut job.streams {
+        if stream.status == StreamDownloadStatus::Downloading {
+            stream.status = target_status;
+            stream.speed_bps = 0.0;
+            stream.eta_seconds = 0;
+        }
+    }
+}
+
+pub(super) fn settle_job(
+    job: &mut DownloadJobSnapshot,
+    status: DownloadStatus,
+    stream_status: StreamDownloadStatus,
+    error: Option<String>,
+    elapsed_secs: Option<u64>,
+) {
+    job.status = status;
+    job.speed_bps = 0.0;
+    job.eta_seconds = 0;
+    if let Some(secs) = elapsed_secs {
+        job.elapsed_secs = secs;
+    }
+    job.error = error;
+    settle_active_streams(job, stream_status);
+}
+
+pub(super) struct SchedulableJob {
+    pub id: u64,
+    pub title: String,
+    pub temp_dir: PathBuf,
+    pub mux_plan: MuxPlan,
+    pub elapsed_secs: u64,
+    pub request: DownloadJobRequest,
+    pub token: CancellationToken,
+    pub done_tx: oneshot::Sender<()>,
+}
 
 pub(super) type SharedStore = Arc<Mutex<StoreInner>>;
 
@@ -156,28 +204,18 @@ fn downloads_file_path() -> PathBuf {
     data_dir_path().join("downloads.json")
 }
 
-pub(super) fn load_persisted_jobs() -> Vec<DownloadJobSnapshot> {
+pub(super) fn load_persisted_jobs() -> Vec<JobRecord> {
     let path = downloads_file_path();
     let Ok(bytes) = fs::read(path) else {
         return Vec::new();
     };
-    serde_json::from_slice::<Vec<DownloadJobSnapshot>>(&bytes).unwrap_or_default()
+    let mut records = serde_json::from_slice::<Vec<JobRecord>>(&bytes).unwrap_or_default();
+    for record in &mut records {
+        record.snapshot.download_dir = record.request.download_dir.clone();
+    }
+    records
 }
 
-pub(super) fn persist_jobs(jobs: &[DownloadJobSnapshot]) {
-    let path = downloads_file_path();
-    if let Some(parent) = path.parent() {
-        let _ = fs::create_dir_all(parent);
-    }
-    if let Ok(json) = serde_json::to_string_pretty(jobs) {
-        let tmp_path = path.with_extension("json.tmp");
-        if fs::write(&tmp_path, &json).is_ok() {
-            if fs::rename(&tmp_path, &path).is_err() {
-                let _ = fs::remove_file(&tmp_path);
-                let _ = fs::write(path, json);
-            }
-        } else {
-            let _ = fs::write(path, json);
-        }
-    }
+pub(super) fn persist_jobs(jobs: &[JobRecord]) {
+    let _ = atomic_write_json(&downloads_file_path(), jobs);
 }

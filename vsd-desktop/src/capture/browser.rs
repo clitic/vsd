@@ -7,13 +7,18 @@ use chromiumoxide::{
     },
 };
 use serde_json::Value;
-use std::path::{Path, PathBuf};
+use std::{
+    fmt::Write as _,
+    path::{Path, PathBuf},
+};
 use tokio_stream::StreamExt;
 use vsd::{
     cookie::Cookies,
     tokio::{self, fs, sync::mpsc},
     tokio_util::sync::CancellationToken,
 };
+
+use crate::util::{non_empty_path, non_empty_str};
 
 #[derive(Clone, Debug)]
 pub(super) struct CaptureOptions {
@@ -97,7 +102,7 @@ fn matches_capture_url(raw_url: &str, extensions: &[String]) -> bool {
 }
 
 fn parse_resource_types(tokens: &[String]) -> Result<Vec<ResourceType>, String> {
-    let mut parsed = Vec::new();
+    let mut parsed = Vec::with_capacity(tokens.len());
     for token in tokens {
         let rt = token
             .trim()
@@ -147,12 +152,7 @@ async fn run_capture(
         .viewport(None)
         .with_head();
 
-    if let Some(proxy) = options
-        .proxy
-        .as_deref()
-        .map(str::trim)
-        .filter(|p| !p.is_empty())
-    {
+    if let Some(proxy) = non_empty_str(options.proxy.as_deref()) {
         config = config.arg(("proxy-server", proxy));
     }
 
@@ -173,11 +173,7 @@ async fn run_capture(
         }
     });
 
-    if let Some(cookies_path) = options
-        .cookies_file
-        .as_deref()
-        .filter(|p| !p.as_os_str().is_empty())
-    {
+    if let Some(cookies_path) = non_empty_path(options.cookies_file.as_deref()) {
         let raw = fs::read(cookies_path)
             .await
             .map_err(|e| format!("Failed to read cookies file: {e}"))?;
@@ -226,14 +222,22 @@ async fn run_capture(
 
                 let cookies = browser.get_cookies().await.unwrap_or_default();
                 let netscape = browser_cookies_to_netscape(&cookies);
+                let headers = extract_headers(&event.request);
+                let post_data = extract_post_data(&event.request);
+                let curl_command = build_curl_command_parts(
+                    &event.request.method,
+                    &event.request.url,
+                    &headers,
+                    post_data.as_deref(),
+                );
                 let captured = CapturedRequest {
                     id: next_id,
                     method: event.request.method.clone(),
                     url: event.request.url.clone(),
                     resource_type: format!("{resource_type:?}").to_ascii_lowercase(),
-                    headers: extract_headers(&event.request),
-                    post_data: extract_post_data(&event.request),
-                    curl_command: build_curl_command(&event.request),
+                    headers,
+                    post_data,
+                    curl_command,
                     captured_cookies_netscape: netscape,
                     cookie_count: cookies.len(),
                 };
@@ -252,6 +256,7 @@ async fn run_capture(
 fn extract_headers(request: &Request) -> Vec<(String, String)> {
     let mut out = Vec::new();
     if let Value::Object(obj) = request.headers.inner() {
+        out.reserve(obj.len());
         for (key, value) in obj {
             if key.eq_ignore_ascii_case("content-length") || key.starts_with(':') {
                 continue;
@@ -277,13 +282,16 @@ fn extract_post_data(request: &Request) -> Option<String> {
     (!body.is_empty()).then_some(body)
 }
 
-fn build_curl_command(request: &Request) -> String {
-    build_curl_command_parts(
-        &request.method,
-        &request.url,
-        &extract_headers(request),
-        extract_post_data(request).as_deref(),
-    )
+fn write_shell_single_quoted(out: &mut String, value: &str) {
+    out.push('\'');
+    for ch in value.chars() {
+        if ch == '\'' {
+            out.push_str("'\\''");
+        } else {
+            out.push(ch);
+        }
+    }
+    out.push('\'');
 }
 
 fn build_curl_command_parts(
@@ -292,37 +300,41 @@ fn build_curl_command_parts(
     headers: &[(String, String)],
     post_data: Option<&str>,
 ) -> String {
-    let mut cmd = format!("curl -X {method}");
+    let mut cmd = String::with_capacity(64 + url.len() + headers.len() * 32);
+    let _ = write!(cmd, "curl -X {method}");
     for (key, value) in headers {
         if key.eq_ignore_ascii_case("content-length") {
             continue;
         }
-        let escaped = value.replace('\'', "'\\''");
-        cmd.push_str(&format!(" -H '{key}: {escaped}'"));
+        cmd.push_str(" -H ");
+        let mut header_line = String::with_capacity(key.len() + 2 + value.len());
+        header_line.push_str(key);
+        header_line.push_str(": ");
+        header_line.push_str(value);
+        write_shell_single_quoted(&mut cmd, &header_line);
     }
     if let Some(body) = post_data
         && !body.is_empty()
     {
-        let escaped = body.replace('\'', "'\\''");
-        cmd.push_str(&format!(" -d '{escaped}'"));
+        cmd.push_str(" -d ");
+        write_shell_single_quoted(&mut cmd, body);
     }
-    let escaped_url = url.replace('\'', "'\\''");
-    cmd.push_str(&format!(" '{escaped_url}' --compressed"));
+    cmd.push(' ');
+    write_shell_single_quoted(&mut cmd, url);
+    cmd.push_str(" --compressed");
     cmd
 }
 
 fn browser_cookies_to_netscape(cookies: &[BrowserCookie]) -> String {
-    let mut out = String::from(
-        "# Netscape HTTP Cookie File\n\
-         # https://curl.se/docs/http-cookies.html\n\
-         # This file was generated by vsd-desktop!\n\n",
-    );
+    const HEADER: &str = "# Netscape HTTP Cookie File\n\
+        # https://curl.se/docs/http-cookies.html\n\
+        # This file was generated by vsd-desktop!\n\n";
+    let mut out = String::with_capacity(HEADER.len() + cookies.len() * 64);
+    out.push_str(HEADER);
     for c in cookies {
-        let domain_col = if c.http_only {
-            format!("#HttpOnly_{}", c.domain)
-        } else {
-            c.domain.clone()
-        };
+        if c.http_only {
+            out.push_str("#HttpOnly_");
+        }
         let include_subdomains = if c.domain.starts_with('.') {
             "TRUE"
         } else {
@@ -334,10 +346,11 @@ fn browser_cookies_to_netscape(cookies: &[BrowserCookie]) -> String {
         } else {
             0
         };
-        out.push_str(&format!(
-            "{domain_col}\t{include_subdomains}\t{}\t{secure}\t{expires}\t{}\t{}\n",
-            c.path, c.name, c.value
-        ));
+        let _ = writeln!(
+            out,
+            "{}\t{include_subdomains}\t{}\t{secure}\t{expires}\t{}\t{}",
+            c.domain, c.path, c.name, c.value
+        );
     }
     out
 }
@@ -360,16 +373,31 @@ fn netscape_to_cookie_params(raw: &[u8]) -> Result<Vec<CookieParam>, String> {
         } else {
             (false, trimmed)
         };
-        let parts: Vec<&str> = effective.split('\t').collect();
-        if parts.len() != 7 {
+        let mut fields = effective.split('\t');
+        let (
+            Some(domain),
+            Some(_include_subdomains),
+            Some(path),
+            Some(secure_str),
+            Some(expires_str),
+            Some(name),
+            Some(value),
+            None,
+        ) = (
+            fields.next(),
+            fields.next(),
+            fields.next(),
+            fields.next(),
+            fields.next(),
+            fields.next(),
+            fields.next(),
+            fields.next(),
+        )
+        else {
             continue;
-        }
-        let domain = parts[0];
-        let path = parts[2];
-        let secure = parts[3].eq_ignore_ascii_case("true");
-        let expires = parts[4].parse::<i64>().unwrap_or(0);
-        let name = parts[5];
-        let value = parts[6];
+        };
+        let secure = secure_str.eq_ignore_ascii_case("true");
+        let expires = expires_str.parse::<i64>().unwrap_or(0);
 
         let url = format!(
             "{}://{}{}",

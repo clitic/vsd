@@ -1,3 +1,5 @@
+use std::path::PathBuf;
+
 use gpui_kit::{
     AnyElement, App, ClickEvent, Entity, Focusable as _, InteractiveElement as _, IntoElement,
     MouseButton, ParentElement, SharedString, StatefulInteractiveElement as _, Styled, Window,
@@ -8,6 +10,7 @@ use gpui_kit::{
         alert::Alert,
         button::{Button, ButtonVariants as _},
         collapsible::Collapsible,
+        group_box::{GroupBox, GroupBoxVariants as _},
         h_flex,
         input::{InputState, Textarea, TextareaState},
         notification::Notification,
@@ -53,7 +56,18 @@ pub fn page_header(
         .into_any_element()
 }
 
-/// Shared muted uppercase/compact form field label.
+/// Shared card section title typography.
+pub fn card_title(title: impl Into<SharedString>, cx: &App) -> AnyElement {
+    let title: SharedString = title.into();
+    div()
+        .text_sm()
+        .font_semibold()
+        .text_color(cx.theme().foreground)
+        .child(title)
+        .into_any_element()
+}
+
+/// Shared muted compact form field label.
 pub fn field_label(text: impl Into<SharedString>, cx: &App) -> AnyElement {
     let text: SharedString = text.into();
     div()
@@ -62,6 +76,77 @@ pub fn field_label(text: impl Into<SharedString>, cx: &App) -> AnyElement {
         .text_color(cx.theme().muted_foreground)
         .child(text)
         .into_any_element()
+}
+
+/// Rounded, bordered list container used inside cards for rows of streams, keys, or links.
+pub fn bordered_list(children: impl IntoIterator<Item = impl IntoElement>, cx: &App) -> AnyElement {
+    v_flex()
+        .w_full()
+        .min_w_0()
+        .overflow_hidden()
+        .rounded(cx.theme().radius)
+        .border_1()
+        .border_color(cx.theme().border)
+        .bg(cx.theme().background)
+        .children(children)
+        .into_any_element()
+}
+
+/// Filled `GroupBox` containing rows separated by subtle horizontal dividers.
+pub fn grouped_card(title: Option<&'static str>, rows: Vec<AnyElement>, cx: &App) -> AnyElement {
+    let divider_color = cx.theme().border.opacity(0.35);
+    let mut stack = v_flex().gap_3().w_full().min_w_0();
+    for (ix, row) in rows.into_iter().enumerate() {
+        if ix > 0 {
+            stack = stack.child(
+                div()
+                    .w_full()
+                    .min_w_0()
+                    .pt_3()
+                    .border_t_1()
+                    .border_color(divider_color)
+                    .child(row),
+            );
+        } else {
+            stack = stack.child(row);
+        }
+    }
+
+    GroupBox::new()
+        .fill()
+        .when_some(title, |group, t| group.title(t))
+        .child(stack)
+        .into_any_element()
+}
+
+/// Open a native file or folder picker and run `on_pick` on the window context.
+pub fn pick_path(
+    prompt: &'static str,
+    pick_directories: bool,
+    window: &mut Window,
+    cx: &mut App,
+    on_pick: impl FnOnce(PathBuf, &mut Window, &mut App) + 'static,
+) {
+    let window_handle = window.window_handle();
+    let rx = cx.prompt_for_paths(gpui_kit::PathPromptOptions {
+        files: !pick_directories,
+        directories: pick_directories,
+        multiple: false,
+        prompt: Some(prompt.into()),
+    });
+
+    cx.spawn(async move |cx| {
+        let Ok(Ok(Some(paths))) = rx.await else {
+            return;
+        };
+        let Some(path) = paths.into_iter().next() else {
+            return;
+        };
+        let _ = window_handle.update(cx, |_, window, cx| {
+            on_pick(path, window, cx);
+        });
+    })
+    .detach();
 }
 
 /// Trim clipboard text and replace `input`'s value, showing an informational
@@ -241,22 +326,4 @@ pub fn collapsible_section(
         .child(toggle)
         .content(content)
         .into_any_element()
-}
-
-/// Format a byte count with a space between value and binary unit (e.g. `25.5 MiB`).
-pub fn format_bytes(bytes: usize) -> String {
-    const KIB: f64 = 1024.0;
-    const MIB: f64 = KIB * 1024.0;
-    const GIB: f64 = MIB * 1024.0;
-
-    let value = bytes as f64;
-    if value >= GIB {
-        format!("{:.1} GiB", value / GIB)
-    } else if value >= MIB {
-        format!("{:.1} MiB", value / MIB)
-    } else if value >= KIB {
-        format!("{:.1} KiB", value / KIB)
-    } else {
-        format!("{bytes} B")
-    }
 }

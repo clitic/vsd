@@ -1,10 +1,8 @@
-use std::collections::HashMap;
-
 use gpui_kit::{
-    AnyElement, App, ClipboardItem, Context, IntoElement, ParentElement, SharedString, Styled,
+    AnyElement, App, ClipboardItem, Context, IntoElement, ParentElement, Styled,
     assets::IconName as LucideIcon,
     component::{
-        ActiveTheme as _, Icon, Sizable as _, StyledExt as _, WindowExt as _,
+        ActiveTheme as _, Icon, Sizable as _, Size, WindowExt as _,
         alert::Alert,
         button::{Button, ButtonVariants as _},
         group_box::{GroupBox, GroupBoxVariants as _},
@@ -18,7 +16,11 @@ use gpui_kit::{
 };
 
 use super::LicenseView;
-use crate::{drm::format_keys_str, motion::card_enter, widgets::field_label};
+use crate::{
+    drm::format_key_pairs,
+    motion::card_enter,
+    widgets::{bordered_list, card_title, field_label},
+};
 
 impl LicenseView {
     pub(super) fn render_results(&self, cx: &mut Context<Self>) -> AnyElement {
@@ -26,11 +28,8 @@ impl LicenseView {
             return div().into_any_element();
         };
 
-        let mut map = HashMap::new();
-        for entry in &resp.keys {
-            map.insert(entry.kid.clone(), entry.key.clone());
-        }
-        let all_keys_text = format_keys_str(&map);
+        let all_keys_text =
+            format_key_pairs(resp.keys.iter().map(|e| (e.kid.as_str(), e.key.as_str())));
 
         let key_rows: Vec<AnyElement> = resp
             .keys
@@ -71,13 +70,7 @@ impl LicenseView {
                         .justify_between()
                         .gap_3()
                         .flex_wrap()
-                        .child(
-                            div()
-                                .text_sm()
-                                .font_semibold()
-                                .text_color(cx.theme().foreground)
-                                .child("License Response"),
-                        )
+                        .child(card_title("License Response", cx))
                         .when(!key_rows.is_empty(), |el| {
                             el.child(
                                 div().flex_shrink_0().child(
@@ -114,7 +107,7 @@ impl LicenseView {
                             .when(!resp.warnings.is_empty(), |el| {
                                 el.child(
                                     Alert::warning("lic-warn-alert", resp.warnings.join("\n"))
-                                        .with_size(gpui_kit::component::Size::Small),
+                                        .with_size(Size::Small),
                                 )
                             }),
                     )
@@ -126,17 +119,7 @@ impl LicenseView {
                             .min_w_0()
                             .gap_1p5()
                             .child(field_label(format!("Decryption Keys ({key_count})"), cx))
-                            .child(
-                                v_flex()
-                                    .w_full()
-                                    .min_w_0()
-                                    .overflow_hidden()
-                                    .rounded(cx.theme().radius)
-                                    .border_1()
-                                    .border_color(cx.theme().border)
-                                    .bg(cx.theme().background)
-                                    .children(key_rows),
-                            ),
+                            .child(bordered_list(key_rows, cx)),
                     )
                 })
                 .when(!pssh_rows.is_empty(), |el| {
@@ -147,17 +130,7 @@ impl LicenseView {
                             .min_w_0()
                             .gap_1p5()
                             .child(field_label(format!("Raw PSSH Boxes ({pssh_count})"), cx))
-                            .child(
-                                v_flex()
-                                    .w_full()
-                                    .min_w_0()
-                                    .overflow_hidden()
-                                    .rounded(cx.theme().radius)
-                                    .border_1()
-                                    .border_color(cx.theme().border)
-                                    .bg(cx.theme().background)
-                                    .children(pssh_rows),
-                            ),
+                            .child(bordered_list(pssh_rows, cx)),
                     )
                 }),
         );
@@ -168,7 +141,7 @@ impl LicenseView {
 
 /// Shared monospace key / PSSH row with secondary system tag, truncated value, and copy action.
 fn render_response_entry_row(
-    row_idx: usize,
+    row_ix: usize,
     system_label: &'static str,
     value: String,
     is_key: bool,
@@ -183,7 +156,6 @@ fn render_response_entry_row(
     } else {
         ("copy-pssh", "Copy PSSH", "Copied PSSH to clipboard.")
     };
-    let btn_id = SharedString::from(format!("{id_prefix}-{row_idx}"));
     let copy_value = value.clone();
     let text_el = div()
         .flex_1()
@@ -204,7 +176,7 @@ fn render_response_entry_row(
         .justify_between()
         .px_3()
         .py_2()
-        .when(row_idx > 0, |el| {
+        .when(row_ix > 0, |el| {
             el.border_t_1().border_color(cx.theme().border)
         })
         .child(
@@ -222,7 +194,7 @@ fn render_response_entry_row(
         )
         .child(
             div().flex_shrink_0().child(
-                Button::new(btn_id)
+                Button::new((id_prefix, row_ix))
                     .ghost()
                     .small()
                     .icon(Icon::new(LucideIcon::Copy))

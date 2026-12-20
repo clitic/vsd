@@ -55,6 +55,7 @@ impl SaveView {
                             let default_headers = format_headers_lines(
                                 &cx.global::<SettingsGlobal>().0.defaults.headers,
                             );
+                            this.headers_error = parse_headers_lines(&default_headers).err();
                             this.headers_input
                                 .update(cx, |s, cx| s.set_value(default_headers, window, cx));
                             cx.notify();
@@ -62,7 +63,7 @@ impl SaveView {
                 )
         });
 
-        let headers_error = parse_headers_lines(&self.headers_input.read(cx).value()).err();
+        let headers_error = self.headers_error.clone();
         let paste_btn = input_paste_button(
             "paste-save-url-btn",
             false,

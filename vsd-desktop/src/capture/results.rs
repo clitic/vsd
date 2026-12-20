@@ -1,6 +1,6 @@
 use gpui_kit::{
     AnyElement, ClipboardItem, Context, InteractiveElement as _, IntoElement, ParentElement,
-    SharedString, StatefulInteractiveElement as _, Styled,
+    StatefulInteractiveElement as _, Styled,
     assets::IconName as LucideIcon,
     component::{
         ActiveTheme as _, Disableable as _, Icon, Sizable as _, StyledExt as _, WindowExt as _,
@@ -17,7 +17,11 @@ use gpui_kit::{
 };
 
 use super::CaptureView;
-use crate::{app::CaptureToSaveEvent, motion::card_enter};
+use crate::{
+    app::CaptureToSaveEvent,
+    motion::card_enter,
+    widgets::{bordered_list, card_title},
+};
 
 impl CaptureView {
     pub(super) fn render_results(&self, cx: &mut Context<Self>) -> AnyElement {
@@ -34,13 +38,7 @@ impl CaptureView {
             .justify_between()
             .gap_3()
             .flex_wrap()
-            .child(
-                div()
-                    .text_sm()
-                    .font_semibold()
-                    .text_color(cx.theme().foreground)
-                    .child("Captured Playlist Links"),
-            )
+            .child(card_title("Captured Playlist Links", cx))
             .child(
                 h_flex()
                     .items_center()
@@ -81,7 +79,7 @@ impl CaptureView {
                 let fwd_cookies_file = cookies_file_fwd.clone();
 
                 h_flex()
-                    .id(SharedString::from(format!("cap-row-{id}")))
+                    .id(("cap-row", id))
                     .w_full()
                     .min_w_0()
                     .items_center()
@@ -101,7 +99,7 @@ impl CaptureView {
                             .gap_1()
                             .child(
                                 div()
-                                    .id(SharedString::from(format!("cap-link-{id}")))
+                                    .id(("cap-link", id))
                                     .w_full()
                                     .min_w_0()
                                     .text_sm()
@@ -146,7 +144,7 @@ impl CaptureView {
                             .items_center()
                             .gap_1()
                             .child(
-                                Button::new(SharedString::from(format!("cap-dl-{id}")))
+                                Button::new(("cap-dl", id))
                                     .ghost()
                                     .small()
                                     .icon(Icon::new(LucideIcon::Download))
@@ -166,7 +164,7 @@ impl CaptureView {
                                     })),
                             )
                             .child(
-                                Button::new(SharedString::from(format!("cap-copy-curl-{id}")))
+                                Button::new(("cap-copy-curl", id))
                                     .ghost()
                                     .small()
                                     .icon(Icon::new(LucideIcon::Copy))
@@ -225,17 +223,7 @@ impl CaptureView {
                         .min_h_0()
                         .min_w_0()
                         .overflow_y_scrollbar()
-                        .child(
-                            v_flex()
-                                .w_full()
-                                .min_w_0()
-                                .overflow_hidden()
-                                .rounded(cx.theme().radius)
-                                .border_1()
-                                .border_color(cx.theme().border)
-                                .bg(cx.theme().background)
-                                .children(rows),
-                        ),
+                        .child(bordered_list(rows, cx)),
                 )
                 .into_any_element()
         };

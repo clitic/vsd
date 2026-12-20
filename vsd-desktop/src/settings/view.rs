@@ -1,58 +1,62 @@
 use std::path::PathBuf;
 
 use gpui_kit::{
-    AppContext as _, Context, Entity, InteractiveElement as _, IntoElement, ParentElement, Render,
-    Styled, Subscription, Window,
+    App, AppContext as _, Context, Entity, InteractiveElement as _, IntoElement, ParentElement,
+    Render, Styled, Subscription, Window,
     assets::IconName as LucideIcon,
     component::{
-        ActiveTheme as _, Disableable as _, Icon, Sizable as _, Size, StyledExt as _,
-        WindowExt as _,
-        alert::Alert,
+        Disableable as _, Icon, Sizable as _, WindowExt as _,
         button::Button,
-        h_flex,
-        input::{Input, InputEvent, InputState, NumberInput, TextareaState},
+        input::{InputEvent, InputState, TextareaState},
         notification::Notification,
         scroll::ScrollableElement as _,
         v_flex,
     },
-    div,
-    prelude::FluentBuilder as _,
-    px,
 };
 
 use super::{
-    AppSettings, SettingsGlobal,
-    controls::{
-        path_to_string, render_browse_control, render_open_dir_button, render_setting_control,
-        setting_group, setting_row,
-    },
-    data_dir_path, default_download_dir, format_headers_lines, parse_headers_lines,
-    update_and_save_settings,
+    AppSettings, MAX_CONCURRENT_DOWNLOADS, MAX_RETRIES, MAX_THREADS, MIN_CONCURRENT_DOWNLOADS,
+    MIN_RETRIES, MIN_THREADS, SettingsGlobal, data_dir_path, default_download_dir,
+    format_headers_lines, parse_headers_lines, update_and_save_settings,
 };
-use crate::widgets::{multiline_textarea, page_header};
+use crate::{
+    util::{non_empty_path, opt_path_string},
+    widgets::page_header,
+};
 
 pub struct SettingsView {
-    download_dir_input: Entity<InputState>,
-    data_dir_input: Entity<InputState>,
-    ffmpeg_path_input: Entity<InputState>,
-    proxy_input: Entity<InputState>,
-    threads_input: Entity<InputState>,
-    retries_input: Entity<InputState>,
-    max_concurrent_input: Entity<InputState>,
-    widevine_device_input: Entity<InputState>,
-    playready_device_input: Entity<InputState>,
-    default_cookies_input: Entity<InputState>,
-    default_headers_input: Entity<TextareaState>,
-    headers_error: Option<String>,
+    default_settings: AppSettings,
+    pub(super) auto_ffmpeg_path: Option<PathBuf>,
+    pub(super) custom_ffmpeg_missing: bool,
+
+    pub(super) download_dir_input: Entity<InputState>,
+    pub(super) data_dir_input: Entity<InputState>,
+    pub(super) ffmpeg_path_input: Entity<InputState>,
+    pub(super) proxy_input: Entity<InputState>,
+    pub(super) threads_input: Entity<InputState>,
+    pub(super) retries_input: Entity<InputState>,
+    pub(super) max_concurrent_input: Entity<InputState>,
+    pub(super) widevine_device_input: Entity<InputState>,
+    pub(super) playready_device_input: Entity<InputState>,
+    pub(super) default_cookies_input: Entity<InputState>,
+    pub(super) default_headers_input: Entity<TextareaState>,
+    pub(super) headers_error: Option<String>,
     _subscriptions: Vec<Subscription>,
 }
 
 impl SettingsView {
     pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
+        let default_settings = AppSettings::default();
         let initial = cx.global::<SettingsGlobal>().0.clone();
+        let auto_ffmpeg_path = vsd::find_ffmpeg();
+        let custom_ffmpeg_missing =
+            non_empty_path(initial.ffmpeg_path.as_deref()).is_some_and(|p| !p.exists());
         let mut subscriptions = Vec::new();
 
-        subscriptions.push(cx.observe_global::<SettingsGlobal>(|_, cx| {
+        subscriptions.push(cx.observe_global::<SettingsGlobal>(|this, cx| {
+            if non_empty_path(cx.global::<SettingsGlobal>().0.ffmpeg_path.as_deref()).is_none() {
+                this.custom_ffmpeg_missing = false;
+            }
             cx.notify();
         }));
 
@@ -72,12 +76,9 @@ impl SettingsView {
             InputState::new(window, cx).default_value(data_dir_path().display().to_string())
         });
 
-        let initial_ffmpeg = initial
-            .ffmpeg_path
-            .as_ref()
-            .filter(|p| !p.as_os_str().is_empty())
-            .cloned()
-            .or_else(|| initial.resolved_ffmpeg())
+        let initial_ffmpeg = non_empty_path(initial.ffmpeg_path.as_deref())
+            .map(std::path::Path::to_path_buf)
+            .or_else(|| auto_ffmpeg_path.clone())
             .map(|p| p.display().to_string())
             .unwrap_or_default();
         let ffmpeg_path_input =
@@ -95,9 +96,9 @@ impl SettingsView {
         let threads_input = Self::number_setting_input(
             window,
             cx,
-            1.0,
-            16.0,
-            initial.threads,
+            MIN_THREADS,
+            MAX_THREADS,
+            |s| s.threads,
             |s, val| s.threads = val,
             &mut subscriptions,
         );
@@ -105,9 +106,9 @@ impl SettingsView {
         let retries_input = Self::number_setting_input(
             window,
             cx,
-            1.0,
-            20.0,
-            initial.retries,
+            MIN_RETRIES,
+            MAX_RETRIES,
+            |s| s.retries,
             |s, val| s.retries = val,
             &mut subscriptions,
         );
@@ -115,9 +116,9 @@ impl SettingsView {
         let max_concurrent_input = Self::number_setting_input(
             window,
             cx,
-            1.0,
-            5.0,
-            initial.max_concurrent_downloads,
+            MIN_CONCURRENT_DOWNLOADS,
+            MAX_CONCURRENT_DOWNLOADS,
+            |s| s.max_concurrent_downloads,
             |s, val| s.max_concurrent_downloads = val,
             &mut subscriptions,
         );
@@ -126,7 +127,7 @@ impl SettingsView {
             window,
             cx,
             "Path to device.wvd",
-            path_to_string(initial.widevine_device.as_ref()),
+            opt_path_string(initial.widevine_device.as_deref()),
             |s, val| s.widevine_device = val.map(PathBuf::from),
             &mut subscriptions,
         );
@@ -135,7 +136,7 @@ impl SettingsView {
             window,
             cx,
             "Path to device.prd",
-            path_to_string(initial.playready_device.as_ref()),
+            opt_path_string(initial.playready_device.as_deref()),
             |s, val| s.playready_device = val.map(PathBuf::from),
             &mut subscriptions,
         );
@@ -144,7 +145,7 @@ impl SettingsView {
             window,
             cx,
             "Path to Netscape cookies.txt",
-            path_to_string(initial.defaults.cookies_file.as_ref()),
+            opt_path_string(initial.defaults.cookies_file.as_deref()),
             |s, val| s.defaults.cookies_file = val.map(PathBuf::from),
             &mut subscriptions,
         );
@@ -186,6 +187,9 @@ impl SettingsView {
         subscriptions.push(headers_sub);
 
         Self {
+            default_settings,
+            auto_ffmpeg_path,
+            custom_ffmpeg_missing,
             download_dir_input,
             data_dir_input,
             ffmpeg_path_input,
@@ -202,20 +206,25 @@ impl SettingsView {
         }
     }
 
+    pub(super) fn refresh_ffmpeg_status(&mut self, cx: &App) {
+        self.auto_ffmpeg_path = vsd::find_ffmpeg();
+        self.custom_ffmpeg_missing =
+            non_empty_path(cx.global::<SettingsGlobal>().0.ffmpeg_path.as_deref())
+                .is_some_and(|p| !p.exists());
+    }
+
     fn reset_to_defaults(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let defaults = AppSettings::default();
+        let defaults = self.default_settings.clone();
         self.headers_error = None;
         let _ = update_and_save_settings(cx, |s| *s = defaults.clone());
+        self.refresh_ffmpeg_status(cx);
 
         self.download_dir_input.update(cx, |inp, cx| {
             inp.set_value(defaults.download_dir.display().to_string(), window, cx);
         });
         self.ffmpeg_path_input.update(cx, |inp, cx| {
             inp.set_value(
-                defaults
-                    .resolved_ffmpeg()
-                    .map(|p| p.display().to_string())
-                    .unwrap_or_default(),
+                opt_path_string(self.auto_ffmpeg_path.as_deref()),
                 window,
                 cx,
             );
@@ -234,21 +243,21 @@ impl SettingsView {
         });
         self.widevine_device_input.update(cx, |inp, cx| {
             inp.set_value(
-                path_to_string(defaults.widevine_device.as_ref()),
+                opt_path_string(defaults.widevine_device.as_deref()),
                 window,
                 cx,
             );
         });
         self.playready_device_input.update(cx, |inp, cx| {
             inp.set_value(
-                path_to_string(defaults.playready_device.as_ref()),
+                opt_path_string(defaults.playready_device.as_deref()),
                 window,
                 cx,
             );
         });
         self.default_cookies_input.update(cx, |inp, cx| {
             inp.set_value(
-                path_to_string(defaults.defaults.cookies_file.as_ref()),
+                opt_path_string(defaults.defaults.cookies_file.as_deref()),
                 window,
                 cx,
             );
@@ -264,22 +273,8 @@ impl SettingsView {
 
 impl Render for SettingsView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let settings = cx.global::<SettingsGlobal>().0.clone();
-        let is_default = settings == AppSettings::default() && self.headers_error.is_none();
-
-        let custom_ffmpeg_missing = settings
-            .ffmpeg_path
-            .as_ref()
-            .is_some_and(|p| !p.as_os_str().is_empty() && !p.exists());
-        let ffmpeg_desc = if custom_ffmpeg_missing {
-            if vsd::find_ffmpeg().is_some() {
-                "Custom executable not found; falling back to ffmpeg from system PATH."
-            } else {
-                "Custom executable not found, and ffmpeg is missing from system PATH."
-            }
-        } else {
-            "Path to ffmpeg used for muxing streams. Clear to restore system PATH detection."
-        };
+        let is_default = cx.global::<SettingsGlobal>().0 == self.default_settings
+            && self.headers_error.is_none();
 
         let reset_btn = Button::new("settings-reset-defaults")
             .outline()
@@ -306,207 +301,10 @@ impl Render for SettingsView {
                 Some(reset_btn),
                 cx,
             ))
-            .child(setting_group(
-                "Storage & Tools",
-                vec![
-                    setting_row(
-                        LucideIcon::Database,
-                        "Data Directory",
-                        Some("Application settings and download history are stored here."),
-                        render_setting_control(
-                            Input::new(&self.data_dir_input)
-                                .readonly(true)
-                                .small()
-                                .suffix(render_open_dir_button(
-                                    "settings-open-data-dir",
-                                    "Open data directory",
-                                    |_| data_dir_path(),
-                                )),
-                            None,
-                        ),
-                        cx,
-                    ),
-                    setting_row(
-                        LucideIcon::HardDrive,
-                        "Download Directory",
-                        Some("Saved videos are placed here. Unmuxed streams and temporary files use a subfolder inside it."),
-                        render_browse_control(
-                            "download-dir",
-                            &self.download_dir_input,
-                            "Select Downloads Directory",
-                            true,
-                            |s, p| s.download_dir = p,
-                            Some(render_open_dir_button(
-                                "settings-open-download-dir",
-                                "Open download directory",
-                                |cx| cx.global::<SettingsGlobal>().0.effective_download_dir(),
-                            )),
-                        ),
-                        cx,
-                    ),
-                    setting_row(
-                        LucideIcon::Clapperboard,
-                        "ffmpeg Path",
-                        Some(ffmpeg_desc),
-                        render_browse_control(
-                            "ffmpeg-path",
-                            &self.ffmpeg_path_input,
-                            "Select ffmpeg Executable",
-                            false,
-                            |s, p| s.ffmpeg_path = Some(p),
-                            None,
-                        ),
-                        cx,
-                    ),
-                ],
-                cx,
-            ))
-            .child(setting_group(
-                "Download Engine",
-                vec![
-                    setting_row(
-                        LucideIcon::Layers,
-                        "Concurrent Downloads",
-                        Some("Number of queued downloads allowed to run at the same time."),
-                        div()
-                            .w(px(140.))
-                            .child(NumberInput::new(&self.max_concurrent_input).small())
-                            .into_any_element(),
-                        cx,
-                    ),
-                    setting_row(
-                        LucideIcon::Gauge,
-                        "Download Threads",
-                        Some("Parallel connections used to fetch segments for each stream."),
-                        div()
-                            .w(px(140.))
-                            .child(NumberInput::new(&self.threads_input).small())
-                            .into_any_element(),
-                        cx,
-                    ),
-                    setting_row(
-                        LucideIcon::RefreshCw,
-                        "Segment Retries",
-                        Some("Retry attempts for failed or timed-out segment requests."),
-                        div()
-                            .w(px(140.))
-                            .child(NumberInput::new(&self.retries_input).small())
-                            .into_any_element(),
-                        cx,
-                    ),
-                ],
-                cx,
-            ))
-            .child(setting_group(
-                "Network & Request Defaults",
-                vec![
-                    setting_row(
-                        LucideIcon::Globe,
-                        "Proxy URL",
-                        Some("Global proxy applied across playlist fetching, stream capture, and license requests."),
-                        render_setting_control(
-                            Input::new(&self.proxy_input).cleanable(true).small(),
-                            None,
-                        ),
-                        cx,
-                    ),
-                    setting_row(
-                        LucideIcon::Cookie,
-                        "Default Cookies File",
-                        Some("Netscape cookies file preloaded across network requests and browser capture."),
-                        render_browse_control(
-                            "default-cookies",
-                            &self.default_cookies_input,
-                            "Select Default Netscape cookies.txt",
-                            false,
-                            |s, p| s.defaults.cookies_file = Some(p),
-                            None,
-                        ),
-                        cx,
-                    ),
-                    h_flex()
-                        .w_full()
-                        .items_start()
-                        .justify_between()
-                        .gap_6()
-                        .child(
-                            v_flex()
-                                .flex_1()
-                                .min_w_0()
-                                .gap_1()
-                                .child(
-                                    h_flex()
-                                        .items_center()
-                                        .gap_2()
-                                        .child(
-                                            Icon::new(LucideIcon::List)
-                                                .small()
-                                                .text_color(cx.theme().muted_foreground),
-                                        )
-                                        .child(
-                                            div()
-                                                .text_sm()
-                                                .font_medium()
-                                                .child("Default HTTP Headers"),
-                                        ),
-                                )
-                                .child(
-                                    div()
-                                        .text_xs()
-                                        .text_color(cx.theme().muted_foreground)
-                                        .child("Custom headers preloaded into requests, one Key: Value pair per line."),
-                                )
-                                .when_some(self.headers_error.as_ref(), |el, err| {
-                                    el.child(
-                                        div().pt_1p5().child(
-                                            Alert::error("settings-headers-error", err.clone())
-                                                .with_size(Size::Small),
-                                        ),
-                                    )
-                                }),
-                        )
-                        .child(render_setting_control(
-                            multiline_textarea(&self.default_headers_input, false, window, cx),
-                            None,
-                        ))
-                        .into_any_element(),
-                ],
-                cx,
-            ))
-            .child(setting_group(
-                "DRM Devices",
-                vec![
-                    setting_row(
-                        LucideIcon::KeyRound,
-                        "Widevine Device (.wvd)",
-                        Some("Local Widevine CDM device file used when requesting license keys."),
-                        render_browse_control(
-                            "wvd-device",
-                            &self.widevine_device_input,
-                            "Select Widevine .wvd Device File",
-                            false,
-                            |s, p| s.widevine_device = Some(p),
-                            None,
-                        ),
-                        cx,
-                    ),
-                    setting_row(
-                        LucideIcon::KeyRound,
-                        "PlayReady Device (.prd)",
-                        Some("Local PlayReady CDM device file used when requesting license keys."),
-                        render_browse_control(
-                            "prd-device",
-                            &self.playready_device_input,
-                            "Select PlayReady .prd Device File",
-                            false,
-                            |s, p| s.playready_device = Some(p),
-                            None,
-                        ),
-                        cx,
-                    ),
-                ],
-                cx,
-            ));
+            .child(self.render_storage_group(cx))
+            .child(self.render_engine_group(cx))
+            .child(self.render_network_group(window, cx))
+            .child(self.render_drm_group(cx));
 
         v_flex().size_full().flex_1().min_h_0().child(content)
     }

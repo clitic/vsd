@@ -1,13 +1,12 @@
 use std::path::PathBuf;
 
 use gpui_kit::{
-    AnyElement, App, AppContext as _, AsyncApp, Context, Entity, IntoElement, ParentElement,
-    Pixels, SharedString, Styled, Subscription, Window,
+    AnyElement, App, AppContext as _, Context, Entity, IntoElement, ParentElement, Pixels,
+    SharedString, Styled, Subscription, Window,
     assets::IconName as LucideIcon,
     component::{
         ActiveTheme as _, Icon, Sizable as _, StyledExt as _, WindowExt as _,
         button::{Button, ButtonVariants as _},
-        group_box::{GroupBox, GroupBoxVariants as _},
         h_flex,
         input::{Input, InputEvent, InputState},
         notification::Notification,
@@ -18,7 +17,8 @@ use gpui_kit::{
     px,
 };
 
-use super::{AppSettings, SettingsView, update_and_save_settings};
+use super::{AppSettings, SettingsGlobal, SettingsView, update_and_save_settings};
+use crate::widgets::pick_path;
 
 impl SettingsView {
     pub(super) fn optional_text_input<S>(
@@ -108,13 +108,14 @@ impl SettingsView {
         let sub = cx.subscribe_in(
             &input,
             window,
-            move |_, input, event: &InputEvent, window, cx| match event {
+            move |this, input, event: &InputEvent, window, cx| match event {
                 InputEvent::Change => {
                     let trimmed = input.read(cx).value().trim().to_string();
-                    let auto_detected = vsd::find_ffmpeg()
-                        .map(|p| p.display().to_string())
-                        .unwrap_or_default();
-                    let next = if trimmed.is_empty() || trimmed == auto_detected {
+                    let is_auto = this
+                        .auto_ffmpeg_path
+                        .as_ref()
+                        .is_some_and(|p| p.display().to_string() == trimmed);
+                    let next = if trimmed.is_empty() || is_auto {
                         None
                     } else {
                         Some(PathBuf::from(trimmed))
@@ -122,15 +123,17 @@ impl SettingsView {
                     let _ = update_and_save_settings(cx, |s| s.ffmpeg_path = next);
                 }
                 InputEvent::Blur => {
+                    this.refresh_ffmpeg_status(cx);
                     let trimmed = input.read(cx).value().trim().to_string();
                     if trimmed.is_empty() {
-                        if let Some(auto_path) = vsd::find_ffmpeg() {
+                        if let Some(auto_path) = this.auto_ffmpeg_path.as_ref() {
                             input.update(cx, |inp, cx| {
                                 inp.set_value(auto_path.display().to_string(), window, cx);
                             });
                         }
                         let _ = update_and_save_settings(cx, |s| s.ffmpeg_path = None);
                     }
+                    cx.notify();
                 }
                 _ => {}
             },
@@ -139,23 +142,27 @@ impl SettingsView {
         input
     }
 
-    pub(super) fn number_setting_input<S>(
+    pub(super) fn number_setting_input<G, S>(
         window: &mut Window,
         cx: &mut Context<Self>,
-        min: f64,
-        max: f64,
-        initial: u8,
+        min: u8,
+        max: u8,
+        get_current: G,
         mut on_change: S,
         subscriptions: &mut Vec<Subscription>,
     ) -> Entity<InputState>
     where
+        G: Fn(&AppSettings) -> u8 + 'static,
         S: FnMut(&mut AppSettings, u8) + 'static,
     {
+        let initial = get_current(&cx.global::<SettingsGlobal>().0);
+        let min_f = f64::from(min);
+        let max_f = f64::from(max);
         let input = cx.new(|cx| {
             InputState::new(window, cx)
                 .default_value(initial.to_string())
-                .min(min)
-                .max(max)
+                .min(min_f)
+                .max(max_f)
                 .step(1.0)
         });
         let sub = cx.subscribe_in(
@@ -164,20 +171,21 @@ impl SettingsView {
             move |_, input, event: &InputEvent, window, cx| match event {
                 InputEvent::Change => {
                     if let Ok(parsed) = input.read(cx).value().trim().parse::<f64>() {
-                        let clamped = parsed.round().clamp(min, max) as u8;
+                        let clamped = parsed.round().clamp(min_f, max_f) as u8;
                         let _ = update_and_save_settings(cx, |s| on_change(s, clamped));
                     }
                 }
                 InputEvent::Blur => {
-                    let fallback = initial as f64;
+                    let fallback = f64::from(get_current(&cx.global::<SettingsGlobal>().0));
                     let raw = input.read(cx).value().trim().to_string();
                     let clamped = raw
                         .parse::<f64>()
                         .unwrap_or(fallback)
                         .round()
-                        .clamp(min, max) as u8;
-                    if raw != clamped.to_string() {
-                        input.update(cx, |inp, cx| inp.set_value(clamped.to_string(), window, cx));
+                        .clamp(min_f, max_f) as u8;
+                    let clamped_str = clamped.to_string();
+                    if raw != clamped_str {
+                        input.update(cx, |inp, cx| inp.set_value(clamped_str, window, cx));
                     }
                     let _ = update_and_save_settings(cx, |s| on_change(s, clamped));
                 }
@@ -187,45 +195,6 @@ impl SettingsView {
         subscriptions.push(sub);
         input
     }
-
-    pub(super) fn browse_path_into(
-        input: Entity<InputState>,
-        title: &'static str,
-        pick_directories: bool,
-        on_pick: impl Fn(&mut AppSettings, PathBuf) + 'static,
-        window: &mut Window,
-        cx: &mut App,
-    ) {
-        let window_handle = window.window_handle();
-        let rx = cx.prompt_for_paths(gpui_kit::PathPromptOptions {
-            files: !pick_directories,
-            directories: pick_directories,
-            multiple: false,
-            prompt: Some(title.into()),
-        });
-
-        cx.spawn(async move |cx: &mut AsyncApp| {
-            let Ok(Ok(Some(paths))) = rx.await else {
-                return;
-            };
-            let Some(path) = paths.into_iter().next() else {
-                return;
-            };
-            cx.update(|cx| {
-                let display = path.display().to_string();
-                let _ = update_and_save_settings(cx, |s| on_pick(s, path));
-                let _ = window_handle.update(cx, |_, window, cx| {
-                    input.update(cx, |inp, cx| inp.set_value(display, window, cx));
-                    window.refresh();
-                });
-            });
-        })
-        .detach();
-    }
-}
-
-pub(super) fn path_to_string(path: Option<&PathBuf>) -> String {
-    path.map(|p| p.display().to_string()).unwrap_or_default()
 }
 
 pub(super) fn setting_row(
@@ -266,31 +235,6 @@ pub(super) fn setting_row(
                 }),
         )
         .child(control)
-        .into_any_element()
-}
-
-pub(super) fn setting_group(title: &'static str, rows: Vec<AnyElement>, cx: &App) -> AnyElement {
-    let divider_color = cx.theme().border.opacity(0.35);
-    let mut stack = v_flex().gap_3().w_full();
-    for (idx, row) in rows.into_iter().enumerate() {
-        if idx > 0 {
-            stack = stack.child(
-                div()
-                    .w_full()
-                    .pt_3()
-                    .border_t_1()
-                    .border_color(divider_color)
-                    .child(row),
-            );
-        } else {
-            stack = stack.child(row);
-        }
-    }
-
-    GroupBox::new()
-        .fill()
-        .title(title)
-        .child(stack)
         .into_any_element()
 }
 
@@ -354,6 +298,26 @@ pub(super) fn render_browse_control(
     on_pick: fn(&mut AppSettings, PathBuf),
     suffix: Option<AnyElement>,
 ) -> AnyElement {
+    render_browse_control_with_after(
+        id,
+        input,
+        browse_title,
+        pick_directories,
+        on_pick,
+        suffix,
+        None::<fn(&mut App)>,
+    )
+}
+
+pub(super) fn render_browse_control_with_after(
+    id: &'static str,
+    input: &Entity<InputState>,
+    browse_title: &'static str,
+    pick_directories: bool,
+    on_pick: fn(&mut AppSettings, PathBuf),
+    suffix: Option<AnyElement>,
+    after_pick: Option<impl Fn(&mut App) + Clone + 'static>,
+) -> AnyElement {
     let input_for_click = input.clone();
     let browse_btn = Button::new(SharedString::from(format!("browse-{id}")))
         .w_full()
@@ -361,13 +325,22 @@ pub(super) fn render_browse_control(
         .small()
         .label("Browse")
         .on_click(move |_, window, cx| {
-            SettingsView::browse_path_into(
-                input_for_click.clone(),
+            let input_inner = input_for_click.clone();
+            let after_inner = after_pick.clone();
+            pick_path(
                 browse_title,
                 pick_directories,
-                on_pick,
                 window,
                 cx,
+                move |path, window, cx| {
+                    let display = path.display().to_string();
+                    let _ = update_and_save_settings(cx, |s| on_pick(s, path));
+                    input_inner.update(cx, |inp, cx| inp.set_value(display, window, cx));
+                    if let Some(after) = after_inner {
+                        after(cx);
+                    }
+                    window.refresh();
+                },
             );
         })
         .into_any_element();

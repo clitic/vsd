@@ -11,6 +11,7 @@ mod muxer;
 mod save;
 mod settings;
 mod theme;
+mod util;
 mod widgets;
 
 use gpui_kit::{

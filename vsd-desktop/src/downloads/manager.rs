@@ -1,35 +1,43 @@
 use std::{
     collections::HashMap,
-    fs,
-    path::{Path, PathBuf},
+    path::Path,
     sync::{Arc, Mutex},
 };
 use vsd::{
     playlist::MediaPlaylist,
-    tokio::{
-        self,
-        runtime::Runtime,
-        sync::{mpsc, oneshot},
-    },
-    tokio_util::sync::CancellationToken,
+    tokio::{self, runtime::Runtime, sync::mpsc},
 };
 
 use super::{
     model::{
-        DownloadJobRequest, DownloadJobSnapshot, DownloadManagerEvent, DownloadStatus, JobControl,
-        SchedulableJob, SharedStore, StoreInner, StreamDownloadStatus, StreamProgressSnapshot,
-        load_persisted_jobs, persist_jobs,
+        DownloadJobRequest, DownloadJobSnapshot, DownloadManagerEvent, DownloadStatus, JobRecord,
+        SharedStore, StoreInner, StreamDownloadStatus, StreamProgressSnapshot, load_persisted_jobs,
+        persist_jobs, settle_active_streams,
     },
-    runner::run_download_job,
+    scheduler::{
+        check_conflict_with_hash, delete_job_disk_artifacts, pause_job_locked, resume_job_locked,
+        schedule_queued_jobs, spawn_scheduled_jobs, take_next_schedulable_jobs,
+    },
 };
 use crate::{
-    muxer::{
-        MuxPlan, check_output_conflict, compute_selection_hash, evaluate_mux_plan,
-        unmuxed_streams_downloaded, validate_custom_output_filename,
-    },
+    muxer::{MuxPlan, compute_selection_hash, evaluate_mux_plan, validate_custom_output_filename},
     save::format_stream_label,
-    settings::resolve_ffmpeg_path,
+    settings::{MAX_CONCURRENT_DOWNLOADS, MIN_CONCURRENT_DOWNLOADS, resolve_ffmpeg_path},
 };
+
+#[derive(Clone, Debug)]
+pub enum StartJobError {
+    Conflict(String),
+    Other(String),
+}
+
+impl std::fmt::Display for StartJobError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Conflict(msg) | Self::Other(msg) => f.write_str(msg),
+        }
+    }
+}
 
 #[derive(Clone)]
 pub struct DownloadManager {
@@ -48,33 +56,33 @@ impl DownloadManager {
             .map_err(|e| format!("Failed to start Tokio runtime: {e}"))?;
 
         let mut persisted = load_persisted_jobs();
-        for job in &mut persisted {
-            for (st, media) in job
+        for record in &mut persisted {
+            for (st, media) in record
+                .snapshot
                 .streams
                 .iter_mut()
-                .zip(job.request.selected_streams.iter())
+                .zip(record.request.selected_streams.iter())
             {
                 st.label = format_stream_label(media);
             }
-            if job.status.is_active() {
-                job.status = DownloadStatus::Paused;
-                job.speed_bps = 0.0;
-                for s in &mut job.streams {
-                    if s.status == StreamDownloadStatus::Downloading {
-                        s.status = StreamDownloadStatus::Paused;
-                        s.speed_bps = 0.0;
-                    }
-                }
+            if record.snapshot.status.is_active() {
+                record.snapshot.status = DownloadStatus::Paused;
+                record.snapshot.speed_bps = 0.0;
+                record.snapshot.eta_seconds = 0;
+                settle_active_streams(&mut record.snapshot, StreamDownloadStatus::Paused);
             }
         }
-        let next_id = persisted.iter().map(|j| j.id).max().unwrap_or(0) + 1;
+        let next_id = persisted.iter().map(|j| j.snapshot.id).max().unwrap_or(0) + 1;
         let (persist_tx, mut persist_rx) = mpsc::channel::<()>(1);
 
         let store = Arc::new(Mutex::new(StoreInner {
             next_id,
             jobs: persisted,
             active_tokens: HashMap::new(),
-            max_concurrent: max_concurrent.clamp(1, 5),
+            max_concurrent: max_concurrent.clamp(
+                MIN_CONCURRENT_DOWNLOADS as usize,
+                MAX_CONCURRENT_DOWNLOADS as usize,
+            ),
             events_tx,
             persist_tx,
         }));
@@ -82,8 +90,8 @@ impl DownloadManager {
         let persist_store = store.clone();
         runtime.spawn(async move {
             while persist_rx.recv().await.is_some() {
-                let snapshots = persist_store.lock().unwrap().jobs.clone();
-                let _ = tokio::task::spawn_blocking(move || persist_jobs(&snapshots)).await;
+                let records = persist_store.lock().unwrap().jobs.clone();
+                let _ = tokio::task::spawn_blocking(move || persist_jobs(&records)).await;
             }
         });
 
@@ -94,7 +102,10 @@ impl DownloadManager {
     }
 
     pub fn set_max_concurrent(&self, limit: usize) {
-        let clamped = limit.clamp(1, 5);
+        let clamped = limit.clamp(
+            MIN_CONCURRENT_DOWNLOADS as usize,
+            MAX_CONCURRENT_DOWNLOADS as usize,
+        );
         let batch = {
             let mut guard = self.store.lock().unwrap();
             if guard.max_concurrent == clamped {
@@ -111,12 +122,12 @@ impl DownloadManager {
     }
 
     pub fn snapshots(&self) -> Vec<DownloadJobSnapshot> {
-        self.store.lock().unwrap().jobs.clone()
+        self.store.lock().unwrap().snapshot_list()
     }
 
     pub fn check_download_conflict(
         &self,
-        selected: &[MediaPlaylist],
+        selected: &[&MediaPlaylist],
         mux_plan: &MuxPlan,
         download_dir: &Path,
     ) -> Option<String> {
@@ -124,61 +135,17 @@ impl DownloadManager {
             return None;
         }
         let job_hash = compute_selection_hash(selected);
-        let temp_dir = download_dir.join(&job_hash);
-        let guard = self.store.lock().unwrap();
-        let active_output_paths: Vec<PathBuf> = guard
-            .jobs
-            .iter()
-            .filter(|j| j.status.is_active())
-            .filter_map(|j| j.mux_plan.output_path().cloned())
-            .collect();
-        let active_nomux_temp_dir = guard.jobs.iter().any(|j| {
-            j.status.is_active() && matches!(j.mux_plan, MuxPlan::NoMux) && j.temp_dir == temp_dir
-        });
-        let any_active_temp_dir = guard
-            .jobs
-            .iter()
-            .any(|j| j.status.is_active() && j.temp_dir == temp_dir);
-        let completed_nomux_job = guard.jobs.iter().any(|j| {
-            j.status == DownloadStatus::Completed
-                && matches!(j.mux_plan, MuxPlan::NoMux)
-                && j.temp_dir == temp_dir
-                && temp_dir.is_dir()
-        });
-        drop(guard);
-
-        if let MuxPlan::Mux { output_path, .. } = mux_plan
-            && let Some(message) = check_output_conflict(output_path, &active_output_paths)
-        {
-            return Some(message);
-        }
-
-        let active_temp = if matches!(mux_plan, MuxPlan::Mux { .. }) {
-            active_nomux_temp_dir
-        } else {
-            any_active_temp_dir
-        };
-        if active_temp {
-            return Some(format!(
-                "Folder '{}' is already being downloaded.",
-                temp_dir.display()
-            ));
-        }
-        if completed_nomux_job || unmuxed_streams_downloaded(selected, &temp_dir) {
-            return Some(format!(
-                "Folder '{}' is already downloaded.",
-                temp_dir.display()
-            ));
-        }
-        None
+        check_conflict_with_hash(&self.store, selected, &job_hash, mux_plan, download_dir)
     }
 
-    pub fn start_job(&self, req: DownloadJobRequest) -> Result<u64, String> {
+    pub fn start_job(&self, req: DownloadJobRequest) -> Result<u64, StartJobError> {
         if req.selected_streams.is_empty() {
-            return Err("Select at least one stream to download.".to_owned());
+            return Err(StartJobError::Other(
+                "Select at least one stream to download.".to_owned(),
+            ));
         }
 
-        let ffmpeg_available = resolve_ffmpeg_path(req.ffmpeg_path.as_ref()).is_some();
+        let ffmpeg_available = resolve_ffmpeg_path(req.ffmpeg_path.as_deref()).is_some();
         let effective_merge = req.merge && ffmpeg_available;
         let output_filename = if effective_merge {
             req.output_filename.as_str()
@@ -186,9 +153,10 @@ impl DownloadManager {
             ""
         };
 
-        let job_hash = compute_selection_hash(&req.selected_streams);
+        let selected_refs: Vec<&MediaPlaylist> = req.selected_streams.iter().collect();
+        let job_hash = compute_selection_hash(&selected_refs);
         let mux_plan = evaluate_mux_plan(
-            &req.selected_streams,
+            &selected_refs,
             req.decrypt,
             effective_merge,
             &req.download_dir,
@@ -196,12 +164,16 @@ impl DownloadManager {
         );
 
         if mux_plan.output_path().is_some() {
-            validate_custom_output_filename(&req.output_filename)?;
+            validate_custom_output_filename(&req.output_filename).map_err(StartJobError::Other)?;
         }
-        if let Some(conflict) =
-            self.check_download_conflict(&req.selected_streams, &mux_plan, &req.download_dir)
-        {
-            return Err(conflict);
+        if let Some(conflict) = check_conflict_with_hash(
+            &self.store,
+            &selected_refs,
+            &job_hash,
+            &mux_plan,
+            &req.download_dir,
+        ) {
+            return Err(StartJobError::Conflict(conflict));
         }
 
         let temp_dir = req.download_dir.join(&job_hash);
@@ -252,9 +224,15 @@ impl DownloadManager {
                 output_path,
                 streams,
                 error: None,
-                request: req,
+                download_dir: req.download_dir.clone(),
             };
-            guard.jobs.insert(0, snapshot);
+            guard.jobs.insert(
+                0,
+                JobRecord {
+                    snapshot,
+                    request: req,
+                },
+            );
             let batch = take_next_schedulable_jobs(&mut guard);
             guard.emit(true);
             (id, batch)
@@ -266,38 +244,7 @@ impl DownloadManager {
 
     pub fn pause_job(&self, id: u64) {
         let mut guard = self.store.lock().unwrap();
-        let Some(job_ix) = guard.jobs.iter().position(|j| j.id == id) else {
-            return;
-        };
-        let status = guard.jobs[job_ix].status;
-        if !matches!(
-            status,
-            DownloadStatus::Queued | DownloadStatus::Downloading | DownloadStatus::Pausing
-        ) {
-            return;
-        }
-
-        if let Some(ctrl) = guard.active_tokens.get(&id) {
-            ctrl.token.cancel();
-            if status != DownloadStatus::Pausing {
-                let job = &mut guard.jobs[job_ix];
-                job.status = DownloadStatus::Pausing;
-                job.speed_bps = 0.0;
-                job.eta_seconds = 0;
-                guard.emit(true);
-            }
-        } else {
-            let job = &mut guard.jobs[job_ix];
-            job.status = DownloadStatus::Paused;
-            job.speed_bps = 0.0;
-            job.eta_seconds = 0;
-            for s in &mut job.streams {
-                if s.status == StreamDownloadStatus::Downloading {
-                    s.status = StreamDownloadStatus::Paused;
-                    s.speed_bps = 0.0;
-                    s.eta_seconds = 0;
-                }
-            }
+        if pause_job_locked(&mut guard, id) {
             guard.emit(true);
         }
     }
@@ -305,44 +252,7 @@ impl DownloadManager {
     pub fn resume_job(&self, id: u64) -> Result<(), String> {
         let batch = {
             let mut guard = self.store.lock().unwrap();
-            let Some(job) = guard.jobs.iter().find(|j| j.id == id) else {
-                return Err("Download job not found.".to_owned());
-            };
-            if !job.status.is_resumable() {
-                return Err("Download is not in a resumable state.".to_owned());
-            }
-            if let Some(output_path) = job.mux_plan.output_path() {
-                let active: Vec<PathBuf> = guard
-                    .jobs
-                    .iter()
-                    .filter(|j| j.id != id && j.status.is_active())
-                    .filter_map(|j| j.mux_plan.output_path().cloned())
-                    .collect();
-                if let Some(conflict) = check_output_conflict(output_path, &active) {
-                    return Err(conflict);
-                }
-            } else if guard
-                .jobs
-                .iter()
-                .any(|j| j.id != id && j.status.is_active() && j.temp_dir == job.temp_dir)
-            {
-                return Err(format!(
-                    "Folder '{}' is already being downloaded.",
-                    job.temp_dir.display()
-                ));
-            }
-            if let Some(job) = guard.jobs.iter_mut().find(|j| j.id == id) {
-                job.status = DownloadStatus::Queued;
-                job.error = None;
-                for s in &mut job.streams {
-                    if matches!(
-                        s.status,
-                        StreamDownloadStatus::Paused | StreamDownloadStatus::Failed
-                    ) {
-                        s.status = StreamDownloadStatus::Pending;
-                    }
-                }
-            }
+            resume_job_locked(&mut guard, id)?;
             let batch = take_next_schedulable_jobs(&mut guard);
             guard.emit(true);
             batch
@@ -353,38 +263,50 @@ impl DownloadManager {
     }
 
     pub fn pause_all(&self) {
-        let ids: Vec<u64> = {
-            let guard = self.store.lock().unwrap();
-            guard
-                .jobs
-                .iter()
-                .filter(|j| {
-                    matches!(
-                        j.status,
-                        DownloadStatus::Queued | DownloadStatus::Downloading
-                    )
-                })
-                .map(|j| j.id)
-                .collect()
-        };
+        let mut guard = self.store.lock().unwrap();
+        let ids: Vec<u64> = guard
+            .jobs
+            .iter()
+            .filter(|r| {
+                matches!(
+                    r.snapshot.status,
+                    DownloadStatus::Queued | DownloadStatus::Downloading
+                )
+            })
+            .map(|r| r.snapshot.id)
+            .collect();
+        let mut changed = false;
         for id in ids {
-            self.pause_job(id);
+            changed |= pause_job_locked(&mut guard, id);
+        }
+        if changed {
+            guard.emit(true);
         }
     }
 
     pub fn resume_all(&self) {
-        let ids: Vec<u64> = {
-            let guard = self.store.lock().unwrap();
-            guard
+        let batch = {
+            let mut guard = self.store.lock().unwrap();
+            let ids: Vec<u64> = guard
                 .jobs
                 .iter()
-                .filter(|j| j.status.is_resumable())
-                .map(|j| j.id)
-                .collect()
+                .filter(|r| r.snapshot.status.is_resumable())
+                .map(|r| r.snapshot.id)
+                .collect();
+            let mut changed = false;
+            for id in ids {
+                if resume_job_locked(&mut guard, id).is_ok() {
+                    changed = true;
+                }
+            }
+            if !changed {
+                return;
+            }
+            let batch = take_next_schedulable_jobs(&mut guard);
+            guard.emit(true);
+            batch
         };
-        for id in ids {
-            let _ = self.resume_job(id);
-        }
+        spawn_scheduled_jobs(self.runtime.handle(), &self.store, batch);
     }
 
     pub fn remove_job(&self, id: u64, delete_files: bool) {
@@ -397,11 +319,15 @@ impl DownloadManager {
             let removed = guard
                 .jobs
                 .iter()
-                .position(|j| j.id == id)
+                .position(|r| r.snapshot.id == id)
                 .map(|ix| guard.jobs.remove(ix));
-            let removal = removed.map(|job| {
-                let temp_dir = (!guard.jobs.iter().any(|j| j.temp_dir == job.temp_dir))
-                    .then_some(job.temp_dir);
+            let removal = removed.map(|record| {
+                let job = record.snapshot;
+                let temp_dir = (!guard
+                    .jobs
+                    .iter()
+                    .any(|r| r.snapshot.temp_dir == job.temp_dir))
+                .then_some(job.temp_dir);
                 let mux_output = job
                     .mux_plan
                     .output_path()
@@ -409,13 +335,16 @@ impl DownloadManager {
                         !guard
                             .jobs
                             .iter()
-                            .any(|j| j.mux_plan.output_path() == Some(*p))
+                            .any(|r| r.snapshot.mux_plan.output_path() == Some(*p))
                     })
                     .cloned();
                 let final_output = job.output_path.filter(|p| {
                     Some(p) != temp_dir.as_ref()
                         && Some(p) != mux_output.as_ref()
-                        && !guard.jobs.iter().any(|j| j.output_path.as_ref() == Some(p))
+                        && !guard
+                            .jobs
+                            .iter()
+                            .any(|r| r.snapshot.output_path.as_ref() == Some(p))
                 });
                 (temp_dir, mux_output, final_output)
             });
@@ -446,79 +375,12 @@ impl DownloadManager {
 
     pub fn clear_finished(&self) {
         let mut guard = self.store.lock().unwrap();
-        guard.jobs.retain(|j| j.status != DownloadStatus::Completed);
-        guard.emit(true);
-    }
-}
-
-fn delete_job_disk_artifacts(
-    temp_dir: Option<PathBuf>,
-    mux_output: Option<PathBuf>,
-    final_output: Option<PathBuf>,
-) {
-    if let Some(dir) = temp_dir
-        && dir.exists()
-    {
-        let _ = fs::remove_dir_all(dir);
-    }
-    for file in [mux_output, final_output].into_iter().flatten() {
-        if file.is_file() {
-            let _ = fs::remove_file(file);
+        let before = guard.jobs.len();
+        guard
+            .jobs
+            .retain(|r| r.snapshot.status != DownloadStatus::Completed);
+        if guard.jobs.len() != before {
+            guard.emit(true);
         }
     }
-}
-
-pub(super) fn take_next_schedulable_jobs(guard: &mut StoreInner) -> Vec<SchedulableJob> {
-    let limit = guard.max_concurrent.max(1);
-    let mut to_spawn = Vec::new();
-
-    while guard.active_tokens.len() < limit {
-        let next_id = guard
-            .jobs
-            .iter()
-            .rev()
-            .find(|j| {
-                j.status == DownloadStatus::Queued && !guard.active_tokens.contains_key(&j.id)
-            })
-            .map(|j| j.id);
-        let Some(id) = next_id else {
-            break;
-        };
-        let Some(snapshot) = guard.jobs.iter().find(|j| j.id == id).cloned() else {
-            break;
-        };
-        let token = CancellationToken::new();
-        let (done_tx, done_rx) = oneshot::channel::<()>();
-        guard.active_tokens.insert(
-            id,
-            JobControl {
-                token: token.clone(),
-                done_rx,
-            },
-        );
-        to_spawn.push((id, snapshot, token, done_tx));
-    }
-
-    to_spawn
-}
-
-pub(super) fn spawn_scheduled_jobs(
-    handle: &tokio::runtime::Handle,
-    store: &SharedStore,
-    batch: Vec<SchedulableJob>,
-) {
-    for (id, snapshot, token, done_tx) in batch {
-        let store = store.clone();
-        handle.spawn(async move {
-            run_download_job(id, snapshot, token, done_tx, store).await;
-        });
-    }
-}
-
-fn schedule_queued_jobs(handle: &tokio::runtime::Handle, store: &SharedStore) {
-    let batch = {
-        let mut guard = store.lock().unwrap();
-        take_next_schedulable_jobs(&mut guard)
-    };
-    spawn_scheduled_jobs(handle, store, batch);
 }

@@ -2,7 +2,7 @@ use gpui_kit::{
     AnyElement, Context, IntoElement, ParentElement, Styled,
     assets::IconName as LucideIcon,
     component::{
-        ActiveTheme as _, Disableable as _, Icon, Sizable as _, StyledExt as _,
+        Disableable as _, Icon, Sizable as _, Size,
         alert::Alert,
         button::{Button, ButtonVariants as _},
         group_box::{GroupBox, GroupBoxVariants as _},
@@ -15,54 +15,35 @@ use gpui_kit::{
     div,
     prelude::FluentBuilder as _,
 };
-use vsd::playlist::MediaPlaylist;
 
 use super::SaveView;
 use crate::{
-    drm::can_start_decrypted_download,
-    motion::card_enter,
-    muxer::{MuxPlan, default_container_ext, validate_custom_output_filename},
-    settings::{SettingsGlobal, parse_headers_lines},
+    drm::can_start_decrypted_download, motion::card_enter, muxer::MuxPlan, widgets::card_title,
 };
 
 impl SaveView {
-    fn render_output_muxing_block(
-        &self,
-        selected: &[MediaPlaylist],
-        mux_possible: bool,
-        show_dl_encrypted_btn: bool,
-        can_download: bool,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
-        let download_dir = cx.global::<SettingsGlobal>().0.effective_download_dir();
-        let mux_plan = self.current_mux_plan(cx);
-        let will_mux = mux_plan.as_ref().is_some_and(MuxPlan::will_mux);
-        let user_out = self.output_input.read(cx).value().to_string();
-        let output_ext_error = if will_mux {
-            validate_custom_output_filename(&user_out).err()
-        } else {
-            None
-        };
-        let conflict = if output_ext_error.is_none() {
-            mux_plan.as_ref().and_then(|plan| {
-                self.download_manager
-                    .check_download_conflict(selected, plan, &download_dir)
-            })
-        } else {
-            None
-        };
-        let headers_invalid = parse_headers_lines(&self.headers_input.read(cx).value()).is_err();
-        let enc_blocked = show_dl_encrypted_btn
-            && (headers_invalid
-                || conflict.is_some()
-                || self
-                    .download_manager
-                    .check_download_conflict(selected, &MuxPlan::NoMux, &download_dir)
-                    .is_some());
-        let can_start_download =
-            !headers_invalid && can_download && output_ext_error.is_none() && conflict.is_none();
+    pub(super) fn render_output_section(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        self.loaded.as_ref()?;
 
-        let mode_tag: Option<AnyElement> = mux_plan.as_ref().map(|plan| {
+        let has_selection = !self.selected_indices.is_empty();
+        let show_dl_encrypted_btn = self.encryption_summary.any_encrypted && has_selection;
+        let can_download = has_selection
+            && can_start_decrypted_download(
+                &self.encryption_summary,
+                self.manual_keys_result.as_ref(),
+            );
+
+        let state = &self.output_state;
+        let will_mux = state.mux_plan.as_ref().is_some_and(MuxPlan::will_mux);
+        let headers_invalid = self.headers_error.is_some();
+        let enc_blocked =
+            show_dl_encrypted_btn && (headers_invalid || state.encrypted_conflict.is_some());
+        let can_start_download = !headers_invalid
+            && can_download
+            && state.ext_error.is_none()
+            && state.decrypt_conflict.is_none();
+
+        let mode_tag: Option<AnyElement> = state.mux_plan.as_ref().map(|plan| {
             let label = match plan {
                 MuxPlan::Mux { container_ext, .. } => container_ext.to_ascii_uppercase(),
                 MuxPlan::NoMux => "Unmuxed".to_owned(),
@@ -90,7 +71,7 @@ impl SaveView {
             );
         }
 
-        v_flex()
+        let output_block = v_flex()
             .w_full()
             .min_w_0()
             .gap_3()
@@ -105,20 +86,14 @@ impl SaveView {
                         h_flex()
                             .items_center()
                             .gap_2()
-                            .child(
-                                div()
-                                    .text_sm()
-                                    .font_semibold()
-                                    .text_color(cx.theme().foreground)
-                                    .child("Output"),
-                            )
+                            .child(card_title("Output", cx))
                             .when_some(mode_tag, |el, tag| el.child(tag)),
                     )
                     .child(
                         div().flex_shrink_0().child(
                             Switch::new("opt-merge")
-                                .checked(self.merge && mux_possible)
-                                .disabled(!mux_possible)
+                                .checked(self.merge && state.mux_possible)
+                                .disabled(!state.mux_possible)
                                 .accessibility_label("Mux streams")
                                 .on_change(cx.listener(|this, checked: &bool, window, cx| {
                                     this.merge = *checked;
@@ -129,11 +104,8 @@ impl SaveView {
                     ),
             )
             .child(div().w_full().min_w_0().child(filename_input))
-            .when_some(output_ext_error, |el, err| {
-                el.child(
-                    Alert::error("output-ext-error", err)
-                        .with_size(gpui_kit::component::Size::Small),
-                )
+            .when_some(state.ext_error.as_ref(), |el, err| {
+                el.child(Alert::error("output-ext-error", err.clone()).with_size(Size::Small))
             })
             .when(!self.ffmpeg_available, |el| {
                 el.child(
@@ -141,14 +113,11 @@ impl SaveView {
                         "output-ffmpeg-warning",
                         "ffmpeg is unavailable. Install ffmpeg or set its path in Settings to enable muxing.",
                     )
-                    .with_size(gpui_kit::component::Size::Small),
+                    .with_size(Size::Small),
                 )
             })
-            .when_some(conflict, |el, conflict| {
-                el.child(
-                    Alert::warning("output-conflict-alert", conflict)
-                        .with_size(gpui_kit::component::Size::Small),
-                )
+            .when_some(state.decrypt_conflict.as_ref(), |el, conflict| {
+                el.child(Alert::warning("output-conflict-alert", conflict.clone()).with_size(Size::Small))
             })
             .child(
                 h_flex()
@@ -180,28 +149,7 @@ impl SaveView {
                                 this.start_download_clicked(true, window, cx);
                             })),
                     ),
-            )
-            .into_any_element()
-    }
-
-    pub(super) fn render_output_section(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
-        self.loaded.as_ref()?;
-
-        let selected = self.selected_streams();
-        let mux_possible = self.ffmpeg_available && default_container_ext(&selected).is_ok();
-        let enc = self.encryption_summary();
-        let show_dl_encrypted_btn = enc.any_encrypted && !selected.is_empty();
-        let manual_status = self.manual_keys_status(cx);
-        let can_download =
-            !selected.is_empty() && can_start_decrypted_download(&enc, manual_status.as_ref());
-
-        let output_block = self.render_output_muxing_block(
-            &selected,
-            mux_possible,
-            show_dl_encrypted_btn,
-            can_download,
-            cx,
-        );
+            );
 
         let box_el = GroupBox::new().fill().child(output_block);
         Some(card_enter(box_el, "save-output-card", cx))

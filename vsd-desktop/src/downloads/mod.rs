@@ -3,9 +3,10 @@ mod manager;
 mod model;
 mod progress;
 mod runner;
+mod scheduler;
 mod view;
 
-pub use manager::DownloadManager;
+pub use manager::{DownloadManager, StartJobError};
 pub use model::{
     DownloadJobRequest, DownloadJobSnapshot, DownloadManagerEvent, DownloadStatus,
     StreamDownloadStatus, StreamProgressSnapshot,

@@ -1,20 +1,20 @@
 mod browser;
+mod cookies;
 mod results;
 
-use std::{path::PathBuf, sync::Arc};
+use std::sync::Arc;
 
 use gpui_kit::{
-    AnyElement, App, AppContext as _, ClickEvent, Context, Entity, EventEmitter, IntoElement,
-    ParentElement, Render, SharedString, Styled, Window,
+    AnyElement, AppContext as _, Context, Entity, EventEmitter, IntoElement, ParentElement, Render,
+    Styled, Window,
     assets::IconName as LucideIcon,
     component::{
-        Disableable as _, Icon, Sizable as _,
+        Icon, Sizable as _, Size,
         alert::Alert,
         button::{Button, ButtonVariants as _},
         group_box::{GroupBox, GroupBoxVariants as _},
         h_flex,
         input::{Input, InputEvent, InputState},
-        tag::Tag,
         v_flex,
     },
     div,
@@ -22,16 +22,19 @@ use gpui_kit::{
 };
 use vsd::tokio::sync::mpsc;
 
-use self::browser::{
-    CaptureEvent, CaptureOptions, CaptureSessionHandle, CapturedRequest,
-    DEFAULT_CAPTURE_EXTENSIONS, count_netscape_cookies_in_file, starts_capture_session,
-    upsert_captured_request,
+use self::{
+    browser::{
+        CaptureEvent, CaptureOptions, CaptureSessionHandle, CapturedRequest,
+        DEFAULT_CAPTURE_EXTENSIONS, starts_capture_session, upsert_captured_request,
+    },
+    cookies::{CookiesFileSelection, load_cookies_button, render_cookies_badge},
 };
 use crate::{
     app::CaptureToSaveEvent,
     downloads::DownloadManager,
     settings::SettingsGlobal,
-    widgets::{input_paste_button, page_header, paste_clipboard_into_input},
+    util::non_empty_str,
+    widgets::{input_paste_button, page_header, paste_clipboard_into_input, pick_path},
 };
 
 pub struct CaptureView {
@@ -56,7 +59,12 @@ impl CaptureView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        let settings = cx.global::<SettingsGlobal>().0.clone();
+        let default_cookies = cx
+            .global::<SettingsGlobal>()
+            .0
+            .defaults
+            .cookies_file
+            .clone();
 
         let url_input =
             cx.new(|cx| InputState::new(window, cx).placeholder("https://example.com/watch"));
@@ -82,7 +90,7 @@ impl CaptureView {
             }
         });
 
-        let cookies = CookiesFileSelection::from_default(settings.defaults.cookies_file.clone());
+        let cookies = CookiesFileSelection::from_default(default_cookies);
 
         Self {
             download_manager,
@@ -107,9 +115,19 @@ impl CaptureView {
     }
 
     fn browse_cookies_file(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        browse_cookies_file_into(window, cx, |this, path, _| {
-            this.cookies.set_path(Some(path));
-        });
+        let entity = cx.entity().downgrade();
+        pick_path(
+            "Select Netscape cookies.txt",
+            false,
+            window,
+            cx,
+            move |path, _, cx| {
+                let _ = entity.update(cx, |this, cx| {
+                    this.cookies.set_path(Some(path));
+                    cx.notify();
+                });
+            },
+        );
     }
 
     fn start_capture(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -129,14 +147,8 @@ impl CaptureView {
             return;
         }
 
-        let global_proxy = cx
-            .global::<SettingsGlobal>()
-            .0
-            .proxy
-            .as_deref()
-            .map(str::trim)
-            .filter(|p| !p.is_empty())
-            .map(ToOwned::to_owned);
+        let global_proxy =
+            non_empty_str(cx.global::<SettingsGlobal>().0.proxy.as_deref()).map(ToOwned::to_owned);
 
         let opts = CaptureOptions {
             url,
@@ -266,8 +278,7 @@ impl CaptureView {
                     .when_some(cookies_badge, |el, badge| el.child(badge))
                     .when_some(self.status_error.as_ref(), |el, err| {
                         el.child(
-                            Alert::error("capture-error-alert", err.clone())
-                                .with_size(gpui_kit::component::Size::Small),
+                            Alert::error("capture-error-alert", err.clone()).with_size(Size::Small),
                         )
                     }),
             )
@@ -293,129 +304,4 @@ impl Render for CaptureView {
             .child(div().flex_shrink_0().child(self.render_controls(cx)))
             .child(self.render_results(cx))
     }
-}
-
-/// Tracks an attached Netscape cookies file, its parsed cookie count, and
-/// synchronization with global Settings defaults while preserving manual edits.
-#[derive(Clone, Debug)]
-struct CookiesFileSelection {
-    path: Option<PathBuf>,
-    status: Option<Result<usize, String>>,
-    last_default: Option<PathBuf>,
-}
-
-impl CookiesFileSelection {
-    fn from_default(default_path: Option<PathBuf>) -> Self {
-        let status = default_path.as_deref().map(count_netscape_cookies_in_file);
-        Self {
-            path: default_path.clone(),
-            status,
-            last_default: default_path,
-        }
-    }
-
-    fn set_path(&mut self, path: Option<PathBuf>) {
-        self.status = path.as_deref().map(count_netscape_cookies_in_file);
-        self.path = path;
-    }
-
-    fn sync_default(&mut self, current_default: Option<PathBuf>) -> bool {
-        if self.last_default == current_default {
-            return false;
-        }
-        if self.path == self.last_default || self.path.is_none() {
-            self.set_path(current_default.clone());
-        }
-        self.last_default = current_default;
-        true
-    }
-}
-
-/// Render the attached cookies status chip (`Attached N cookies from ...` or
-/// orange parse warning) paired with a dustbin clear button.
-fn render_cookies_badge(
-    selection: &CookiesFileSelection,
-    clear_btn_id: impl Into<SharedString>,
-    disabled: bool,
-    on_clear: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
-) -> Option<AnyElement> {
-    let path = selection.path.as_ref()?;
-    let file_name = path
-        .file_name()
-        .map(|n| n.to_string_lossy().to_string())
-        .unwrap_or_else(|| path.display().to_string());
-    let tag = match &selection.status {
-        Some(Ok(count)) => {
-            let noun = if *count == 1 { "cookie" } else { "cookies" };
-            Tag::primary()
-                .small()
-                .child(format!("Attached {count} {noun} from {file_name}"))
-        }
-        Some(Err(_)) => Tag::warning()
-            .small()
-            .child(format!("Could not parse cookies from {file_name}")),
-        None => Tag::primary()
-            .small()
-            .child(format!("Attached cookies from {file_name}")),
-    };
-    let clear_id: SharedString = clear_btn_id.into();
-    Some(
-        h_flex()
-            .gap_1p5()
-            .items_center()
-            .child(tag)
-            .child(
-                Button::new(clear_id)
-                    .ghost()
-                    .xsmall()
-                    .icon(Icon::new(LucideIcon::Trash))
-                    .accessibility_label("Remove attached cookies")
-                    .disabled(disabled)
-                    .on_click(on_clear),
-            )
-            .into_any_element(),
-    )
-}
-
-/// Secondary outline `Load Cookies` button for selecting a Netscape cookies file.
-fn load_cookies_button(
-    id: impl Into<SharedString>,
-    disabled: bool,
-    on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
-) -> Button {
-    let id: SharedString = id.into();
-    Button::new(id)
-        .outline()
-        .icon(Icon::new(LucideIcon::Cookie))
-        .label("Load Cookies")
-        .accessibility_label("Attach Netscape cookies file")
-        .disabled(disabled)
-        .on_click(on_click)
-}
-
-/// Open a file picker for Netscape `cookies.txt` and apply the chosen path to `V`.
-fn browse_cookies_file_into<V: 'static>(
-    window: &mut Window,
-    cx: &mut Context<V>,
-    apply: impl FnOnce(&mut V, PathBuf, &mut Context<V>) + 'static,
-) {
-    let rx = cx.prompt_for_paths(gpui_kit::PathPromptOptions {
-        files: true,
-        directories: false,
-        multiple: false,
-        prompt: Some("Select Netscape cookies.txt".into()),
-    });
-    cx.spawn_in(window, async move |this, cx| {
-        let Ok(Ok(Some(paths))) = rx.await else {
-            return;
-        };
-        let Some(path) = paths.into_iter().next() else {
-            return;
-        };
-        let _ = this.update_in(cx, |view, _, cx| {
-            apply(view, path, cx);
-            cx.notify();
-        });
-    })
-    .detach();
 }

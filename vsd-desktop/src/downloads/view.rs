@@ -120,8 +120,8 @@ impl DownloadsView {
             Some(job.temp_dir.clone())
         } else if let Some(parent) = muxed_file.and_then(|p| p.parent()).filter(|p| p.is_dir()) {
             Some(parent.to_path_buf())
-        } else if job.request.download_dir.is_dir() {
-            Some(job.request.download_dir.clone())
+        } else if job.download_dir.is_dir() {
+            Some(job.download_dir.clone())
         } else {
             None
         };
@@ -240,35 +240,17 @@ impl DownloadsView {
         )
     }
 
-    fn render_toolbar(&self, cx: &mut Context<Self>) -> AnyElement {
-        let active_count = self
-            .snapshots
-            .iter()
-            .filter(|j| DownloadFilter::Active.matches(j.status))
-            .count();
-        let finished_count = self
-            .snapshots
-            .iter()
-            .filter(|j| DownloadFilter::Finished.matches(j.status))
-            .count();
-
-        let has_active = self.snapshots.iter().any(|j| j.status.is_active());
-        let has_resumable = self.snapshots.iter().any(|j| j.status.is_resumable());
-        let has_finished = self
-            .snapshots
-            .iter()
-            .any(|j| j.status == DownloadStatus::Completed);
+    fn render_toolbar(&self, stats: &ToolbarStats, cx: &mut Context<Self>) -> AnyElement {
         let selected_ix = self.filter_ix.min(2);
-
-        let has_queue_actions = has_active || has_resumable;
-        let has_any_actions = has_queue_actions || has_finished;
+        let has_queue_actions = stats.has_active || stats.has_resumable;
+        let has_any_actions = has_queue_actions || stats.has_completed;
 
         let actions = has_any_actions.then(|| {
             h_flex()
                 .flex_shrink_0()
                 .items_center()
                 .gap_1()
-                .when(has_active, |el| {
+                .when(stats.has_active, |el| {
                     el.child(
                         Button::new("dl-pause-all")
                             .ghost()
@@ -280,7 +262,7 @@ impl DownloadsView {
                             })),
                     )
                 })
-                .when(has_resumable, |el| {
+                .when(stats.has_resumable, |el| {
                     el.child(
                         Button::new("dl-resume-all")
                             .ghost()
@@ -292,10 +274,10 @@ impl DownloadsView {
                             })),
                     )
                 })
-                .when(has_queue_actions && has_finished, |el| {
+                .when(has_queue_actions && stats.has_completed, |el| {
                     el.child(div().mx_1().w(px(1.)).h_3p5().bg(cx.theme().border))
                 })
-                .when(has_finished, |el| {
+                .when(stats.has_completed, |el| {
                     el.child(
                         Button::new("dl-clear-finished")
                             .ghost()
@@ -325,13 +307,13 @@ impl DownloadsView {
             ))
             .child(Self::filter_tab(
                 "Active",
-                active_count,
+                stats.active_count,
                 selected_ix == 1,
                 cx,
             ))
             .child(Self::filter_tab(
                 "Finished",
-                finished_count,
+                stats.finished_count,
                 selected_ix == 2,
                 cx,
             ))
@@ -368,11 +350,21 @@ impl DownloadsView {
 impl Render for DownloadsView {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let filter = DownloadFilter::from_ix(self.filter_ix);
-        let filtered: Vec<&DownloadJobSnapshot> = self
-            .snapshots
-            .iter()
-            .filter(|j| filter.matches(j.status))
-            .collect();
+        let mut stats = ToolbarStats::default();
+        let mut filtered = Vec::with_capacity(self.snapshots.len());
+        for job in &self.snapshots {
+            if DownloadFilter::Active.matches(job.status) {
+                stats.active_count += 1;
+            } else if DownloadFilter::Finished.matches(job.status) {
+                stats.finished_count += 1;
+            }
+            stats.has_active |= job.status.is_active();
+            stats.has_resumable |= job.status.is_resumable();
+            stats.has_completed |= job.status == DownloadStatus::Completed;
+            if filter.matches(job.status) {
+                filtered.push(job);
+            }
+        }
 
         let body = if self.snapshots.is_empty() {
             div()
@@ -428,9 +420,18 @@ impl Render for DownloadsView {
                         cx,
                     ))
                     .when(!self.snapshots.is_empty(), |el| {
-                        el.child(self.render_toolbar(cx))
+                        el.child(self.render_toolbar(&stats, cx))
                     }),
             )
             .child(body)
     }
+}
+
+#[derive(Default)]
+struct ToolbarStats {
+    active_count: usize,
+    finished_count: usize,
+    has_active: bool,
+    has_resumable: bool,
+    has_completed: bool,
 }

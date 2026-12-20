@@ -4,7 +4,7 @@ use gpui_kit::{
     Context, Focusable as _, Window,
     component::{WindowExt as _, notification::Notification},
 };
-use vsd::{reqwest::Url, tokio::sync::oneshot};
+use vsd::{playlist::MediaPlaylist, reqwest::Url, tokio::sync::oneshot};
 
 use super::{
     SaveView,
@@ -14,14 +14,15 @@ use super::{
 };
 use crate::{
     app::DownloadQueuedEvent,
-    downloads::DownloadJobRequest,
+    downloads::{DownloadJobRequest, StartJobError},
     drm::{can_start_decrypted_download, parse_keys_str},
     muxer::{
         MuxPlan, compute_selection_hash, evaluate_mux_plan, format_download_target,
         validate_custom_output_filename,
     },
     settings::{SettingsGlobal, parse_headers_lines},
-    widgets::{paste_clipboard_into_input, validated_global_proxy},
+    util::non_empty_string,
+    widgets::{paste_clipboard_into_input, pick_path, validated_global_proxy},
 };
 
 impl SaveView {
@@ -33,51 +34,36 @@ impl SaveView {
     }
 
     pub(super) fn browse_playlist_file(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let rx = cx.prompt_for_paths(gpui_kit::PathPromptOptions {
-            files: true,
-            directories: false,
-            multiple: false,
-            prompt: Some("Select Playlist (.m3u8 / .mpd)".into()),
-        });
-        cx.spawn_in(window, async move |this, cx| {
-            let Ok(Ok(Some(paths))) = rx.await else {
-                return;
-            };
-            let Some(path) = paths.into_iter().next() else {
-                return;
-            };
-            let _ = this.update_in(cx, |this, window, cx| {
-                this.url_input.update(cx, |s, cx| {
-                    s.set_value(path.display().to_string(), window, cx)
+        let entity = cx.entity().downgrade();
+        pick_path(
+            "Select Playlist (.m3u8 / .mpd)",
+            false,
+            window,
+            cx,
+            move |path, window, cx| {
+                let _ = entity.update(cx, |this, cx| {
+                    this.url_input.update(cx, |s, cx| {
+                        s.set_value(path.display().to_string(), window, cx)
+                    });
+                    this.load_playlist(window, cx);
                 });
-                this.load_playlist(window, cx);
-            });
-        })
-        .detach();
+            },
+        );
     }
 
     pub(super) fn browse_cookies_file(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let rx = cx.prompt_for_paths(gpui_kit::PathPromptOptions {
-            files: true,
-            directories: false,
-            multiple: false,
-            prompt: Some("Select Netscape cookies.txt".into()),
-        });
-        cx.spawn_in(window, async move |this, cx| {
-            let Ok(Ok(Some(paths))) = rx.await else {
-                return;
-            };
-            let Some(path) = paths.into_iter().next() else {
-                return;
-            };
-            let _ = this.update_in(cx, |this, window, cx| {
-                this.cookies_file_input.update(cx, |s, cx| {
+        let target = self.cookies_file_input.clone();
+        pick_path(
+            "Select Netscape cookies.txt",
+            false,
+            window,
+            cx,
+            move |path, window, cx| {
+                target.update(cx, |s, cx| {
                     s.set_value(path.display().to_string(), window, cx)
                 });
-                cx.notify();
-            });
-        })
-        .detach();
+            },
+        );
     }
 
     pub(super) fn load_playlist(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -91,11 +77,18 @@ impl SaveView {
             return;
         }
 
-        let Ok(headers) = parse_headers_lines(&self.headers_input.read(cx).value()) else {
-            self.options_open = true;
-            self.headers_input.focus_handle(cx).focus(window, cx);
-            cx.notify();
-            return;
+        let headers = match parse_headers_lines(&self.headers_input.read(cx).value()) {
+            Ok(parsed) => {
+                self.headers_error = None;
+                parsed
+            }
+            Err(err) => {
+                self.headers_error = Some(err);
+                self.options_open = true;
+                self.headers_input.focus_handle(cx).focus(window, cx);
+                cx.notify();
+                return;
+            }
         };
 
         let proxy = match validated_global_proxy(cx) {
@@ -118,17 +111,19 @@ impl SaveView {
             return;
         }
 
-        let (threads, retries) = Self::global_threads_retries(cx);
+        let settings = &cx.global::<SettingsGlobal>().0;
+        let threads = settings.effective_threads();
+        let retries = settings.effective_retries();
         let (cookies_file, cookies_netscape) = self.collect_cookies(cx);
         let req = ParsePlaylistRequest {
             input: input.clone(),
-            base_url: Self::optional_non_empty(&base_url_raw),
+            base_url: non_empty_string(&base_url_raw),
             headers,
             cookies_netscape,
             cookies_file,
             proxy,
-            query: Self::optional_non_empty(&self.query_input.read(cx).value()),
-            clip: Self::optional_non_empty(&self.clip_input.read(cx).value()),
+            query: non_empty_string(&self.query_input.read(cx).value()),
+            clip: non_empty_string(&self.clip_input.read(cx).value()),
             retries,
             threads,
         };
@@ -173,7 +168,7 @@ impl SaveView {
                         this.output_user_edited = false;
                         this.stashed_output_name = None;
                         this.loaded = Some(loaded);
-                        this.sync_default_output_name(window, cx);
+                        this.refresh_selection_state(window, cx);
                     }
                     Err(e) => {
                         this.load_error = Some(e);
@@ -197,7 +192,7 @@ impl SaveView {
         } else {
             self.selected_indices.remove(&index);
         }
-        self.sync_default_output_name(window, cx);
+        self.refresh_selection_state(window, cx);
         cx.notify();
     }
 
@@ -210,26 +205,26 @@ impl SaveView {
         if !self.selected_indices.remove(&index) {
             self.selected_indices.insert(index);
         }
-        self.sync_default_output_name(window, cx);
+        self.refresh_selection_state(window, cx);
         cx.notify();
     }
 
     pub(super) fn select_all_streams(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let count = self.stream_summaries.len();
         self.selected_indices = (0..count).collect();
-        self.sync_default_output_name(window, cx);
+        self.refresh_selection_state(window, cx);
         cx.notify();
     }
 
     pub(super) fn clear_selected_streams(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.selected_indices.clear();
-        self.sync_default_output_name(window, cx);
+        self.refresh_selection_state(window, cx);
         cx.notify();
     }
 
     pub(super) fn reset_selected_streams(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.selected_indices = self.default_selected_indices.clone();
-        self.sync_default_output_name(window, cx);
+        self.refresh_selection_state(window, cx);
         cx.notify();
     }
 
@@ -247,21 +242,26 @@ impl SaveView {
             return;
         }
 
-        let parsed_keys = if decrypt {
+        let keys = if decrypt {
             let manual_keys_raw = self.manual_keys_input.read(cx).value().trim().to_string();
             let parsed_res = if manual_keys_raw.is_empty() {
                 Ok(HashMap::new())
             } else {
                 parse_keys_str(&manual_keys_raw)
             };
+            self.manual_keys_result = if manual_keys_raw.is_empty() {
+                None
+            } else {
+                Some(parsed_res.clone())
+            };
             if let Err(e) = &parsed_res {
                 window.push_notification(Notification::error(e.clone()), cx);
+                cx.notify();
                 return;
             }
 
-            let enc = self.encryption_summary();
-            if !can_start_decrypted_download(&enc, Some(&parsed_res)) {
-                if let Some(unsupported) = enc.has_unsupported {
+            if !can_start_decrypted_download(&self.encryption_summary, Some(&parsed_res)) {
+                if let Some(unsupported) = &self.encryption_summary.has_unsupported {
                     window.push_notification(
                         Notification::warning(format!(
                             "Unsupported encryption ({unsupported}) detected on selected streams. Use 'Download Encrypted' to save raw segments."
@@ -287,39 +287,18 @@ impl SaveView {
             HashMap::new()
         };
 
-        if decrypt && matches!(self.current_mux_plan(cx), Some(MuxPlan::Mux { .. })) {
-            let user_out = self.output_input.read(cx).value().to_string();
-            if let Err(e) = validate_custom_output_filename(&user_out) {
-                window.push_notification(Notification::error(e), cx);
-                self.output_input.focus_handle(cx).focus(window, cx);
+        let headers = match parse_headers_lines(&self.headers_input.read(cx).value()) {
+            Ok(parsed) => {
+                self.headers_error = None;
+                parsed
+            }
+            Err(err) => {
+                self.headers_error = Some(err);
+                self.options_open = true;
+                self.headers_input.focus_handle(cx).focus(window, cx);
+                cx.notify();
                 return;
             }
-        }
-
-        self.launch_download_job(parsed_keys, decrypt, self.merge, window, cx);
-    }
-
-    fn launch_download_job(
-        &mut self,
-        keys: HashMap<String, String>,
-        decrypt: bool,
-        merge: bool,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        if self.loaded.is_none() {
-            return;
-        }
-        let selected_streams = self.selected_streams();
-        if selected_streams.is_empty() {
-            return;
-        }
-
-        let Ok(headers) = parse_headers_lines(&self.headers_input.read(cx).value()) else {
-            self.options_open = true;
-            self.headers_input.focus_handle(cx).focus(window, cx);
-            cx.notify();
-            return;
         };
         let proxy = match validated_global_proxy(cx) {
             Ok(p) => p,
@@ -329,40 +308,47 @@ impl SaveView {
             }
         };
 
-        let settings = cx.global::<SettingsGlobal>().0.clone();
-        let ffmpeg_path = settings.resolved_ffmpeg();
+        let (ffmpeg_path, download_dir, threads, retries) = {
+            let settings = &cx.global::<SettingsGlobal>().0;
+            self.last_ffmpeg_path = settings.ffmpeg_path.clone();
+            (
+                settings.resolved_ffmpeg(),
+                settings.effective_download_dir(),
+                settings.effective_threads(),
+                settings.effective_retries(),
+            )
+        };
         let ffmpeg_available = ffmpeg_path.is_some();
-        self.last_ffmpeg_path = settings.ffmpeg_path.clone();
         self.ffmpeg_available = ffmpeg_available;
-        let effective_merge = merge && ffmpeg_available;
-        let download_dir = settings.effective_download_dir();
+        let effective_merge = self.merge && ffmpeg_available;
         let output_filename = if effective_merge {
             self.output_input.read(cx).value().trim().to_string()
         } else {
             String::new()
         };
+
+        let selected_refs = self.selected_stream_refs();
         let mux_plan = evaluate_mux_plan(
-            &selected_streams,
+            &selected_refs,
             decrypt,
             effective_merge,
             &download_dir,
             &output_filename,
         );
-
-        if let Some(conflict) = self.download_manager.check_download_conflict(
-            &selected_streams,
-            &mux_plan,
-            &download_dir,
-        ) {
-            window.push_notification(Notification::warning(conflict), cx);
+        if decrypt
+            && matches!(mux_plan, MuxPlan::Mux { .. })
+            && let Err(e) = validate_custom_output_filename(&output_filename)
+        {
+            window.push_notification(Notification::error(e), cx);
+            self.output_input.focus_handle(cx).focus(window, cx);
             return;
         }
 
-        let selection_hash = compute_selection_hash(&selected_streams);
-        let (threads, retries) = (settings.threads.clamp(1, 16), settings.retries.clamp(1, 20));
-        let query = Self::optional_non_empty(&self.query_input.read(cx).value());
-        let (cookies_file, cookies_netscape) = self.collect_cookies(cx);
+        let selection_hash = compute_selection_hash(&selected_refs);
         let target = format_download_target(&mux_plan, &download_dir.join(&selection_hash));
+        let selected_streams: Vec<MediaPlaylist> = selected_refs.into_iter().cloned().collect();
+        let query = non_empty_string(&self.query_input.read(cx).value());
+        let (cookies_file, cookies_netscape) = self.collect_cookies(cx);
 
         let req = DownloadJobRequest {
             source_url: self.loaded_source_input.clone(),
@@ -390,8 +376,11 @@ impl SaveView {
                 );
                 cx.emit(DownloadQueuedEvent);
             }
-            Err(e) => {
-                window.push_notification(Notification::error(e), cx);
+            Err(StartJobError::Conflict(msg)) => {
+                window.push_notification(Notification::warning(msg), cx);
+            }
+            Err(StartJobError::Other(msg)) => {
+                window.push_notification(Notification::error(msg), cx);
             }
         }
     }

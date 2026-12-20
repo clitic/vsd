@@ -1,11 +1,8 @@
-use std::collections::HashMap;
-
 use gpui_kit::{
-    AnyElement, App, ClipboardItem, Context, IntoElement, ParentElement, SharedString, Styled,
-    Window,
+    AnyElement, ClipboardItem, Context, IntoElement, ParentElement, SharedString, Styled, Window,
     assets::IconName as LucideIcon,
     component::{
-        ActiveTheme as _, Icon, Sizable as _, StyledExt as _, WindowExt as _,
+        ActiveTheme as _, Icon, Sizable as _, Size, WindowExt as _,
         alert::Alert,
         button::{Button, ButtonVariants as _},
         group_box::{GroupBox, GroupBoxVariants as _},
@@ -21,10 +18,10 @@ use gpui_kit::{
 use super::SaveView;
 use crate::{
     app::SaveToLicenseEvent,
-    drm::{DrmSystem, parse_keys_str},
+    drm::DrmSystem,
     motion::card_enter,
     settings::SettingsGlobal,
-    widgets::{field_label, multiline_textarea},
+    widgets::{bordered_list, card_title, field_label, multiline_textarea},
 };
 
 impl SaveView {
@@ -51,52 +48,24 @@ impl SaveView {
         boxes.first().cloned()
     }
 
-    pub(super) fn manual_keys_status(
-        &self,
-        cx: &App,
-    ) -> Option<Result<HashMap<String, String>, String>> {
-        let manual_raw = self.manual_keys_input.read(cx).value().to_string();
-        if manual_raw.trim().is_empty() {
-            None
-        } else {
-            Some(parse_keys_str(&manual_raw))
-        }
-    }
-
     pub(super) fn render_decryption_section(
         &self,
         window: &Window,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
         self.loaded.as_ref()?;
-        let enc = self.encryption_summary();
+        let enc = &self.encryption_summary;
         if !enc.any_encrypted {
             return None;
         }
 
         let settings = &cx.global::<SettingsGlobal>().0;
-        let wv_ready = settings
-            .widevine_url
-            .as_deref()
-            .is_some_and(|u| !u.trim().is_empty())
-            && settings
-                .widevine_device
-                .as_ref()
-                .is_some_and(|p| !p.as_os_str().is_empty());
-        let pr_ready = settings
-            .playready_url
-            .as_deref()
-            .is_some_and(|u| !u.trim().is_empty())
-            && settings
-                .playready_device
-                .as_ref()
-                .is_some_and(|p| !p.as_os_str().is_empty());
+        let wv_ready = settings.has_widevine_config();
+        let pr_ready = settings.has_playready_config();
 
-        let manual_status = self.manual_keys_status(cx);
-        let manual_error = manual_status
-            .as_ref()
-            .and_then(|r| r.as_ref().err().cloned());
-        let ready_key_map = manual_status.as_ref().and_then(|r| r.as_ref().ok());
+        let manual_status = self.manual_keys_result.as_ref();
+        let manual_error = manual_status.and_then(|r| r.as_ref().err().cloned());
+        let ready_key_map = manual_status.and_then(|r| r.as_ref().ok());
 
         let kid_rows: Vec<AnyElement> = enc
             .required_kids
@@ -200,13 +169,7 @@ impl SaveView {
                 .w_full()
                 .min_w_0()
                 .gap_3()
-                .child(
-                    div()
-                        .text_sm()
-                        .font_semibold()
-                        .text_color(cx.theme().foreground)
-                        .child("Decryption"),
-                )
+                .child(card_title("Decryption", cx))
                 .when_some(enc.has_unsupported.as_ref(), |el, unsupported| {
                     el.child(
                         Alert::warning(
@@ -215,7 +178,7 @@ impl SaveView {
                                 "Unsupported encryption ({unsupported}). Use 'Download Encrypted' to save raw segments."
                             ),
                         )
-                        .with_size(gpui_kit::component::Size::Small),
+                        .with_size(Size::Small),
                     )
                 })
                 .when(
@@ -236,17 +199,7 @@ impl SaveView {
                             .min_w_0()
                             .gap_1p5()
                             .child(field_label(format!("Required Key IDs ({kid_count})"), cx))
-                            .child(
-                                v_flex()
-                                    .w_full()
-                                    .min_w_0()
-                                    .overflow_hidden()
-                                    .rounded(cx.theme().radius)
-                                    .border_1()
-                                    .border_color(cx.theme().border)
-                                    .bg(cx.theme().background)
-                                    .children(kid_rows),
-                            ),
+                            .child(bordered_list(kid_rows, cx)),
                     )
                 })
                 .when(!enc.probe_errors.is_empty(), |el| {
@@ -275,10 +228,9 @@ impl SaveView {
                             ))
                             .when_some(manual_error, |el, err| {
                                 el.child(
-                                    div().pt_1p5().child(
-                                        Alert::error("manual-keys-error", err)
-                                            .with_size(gpui_kit::component::Size::Small),
-                                    ),
+                                    div()
+                                        .pt_1p5()
+                                        .child(Alert::error("manual-keys-error", err).with_size(Size::Small)),
                                 )
                             }),
                     )

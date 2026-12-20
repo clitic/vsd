@@ -7,18 +7,22 @@ use std::{path::PathBuf, sync::Arc};
 use gpui_kit::{
     AppContext as _, Context, Entity, Focusable as _, InteractiveElement as _, IntoElement,
     ParentElement, Render, Styled, Window,
-    component::{scroll::ScrollableElement as _, v_flex},
+    component::{
+        input::{InputEvent, InputState, TextareaState},
+        scroll::ScrollableElement as _,
+        v_flex,
+    },
 };
+use vsd::tokio::sync::oneshot;
 
 use self::client::{LicenseRequest, LicenseResponse, request_license_keys};
 use crate::{
     downloads::DownloadManager,
     drm::DrmSystem,
     settings::{SettingsGlobal, format_headers_lines, parse_headers_lines},
+    util::{non_empty_string, opt_path_string},
     widgets::{page_header, paste_clipboard_into_input, validated_global_proxy},
 };
-use gpui_kit::component::input::{InputEvent, InputState, TextareaState};
-use vsd::tokio::sync::oneshot;
 
 pub struct LicenseView {
     download_manager: Arc<DownloadManager>,
@@ -30,6 +34,7 @@ pub struct LicenseView {
     pr_device_input: Entity<InputState>,
     options_open: bool,
     headers_input: Entity<TextareaState>,
+    headers_error: Option<String>,
 
     enable_widevine: bool,
     enable_playready: bool,
@@ -47,7 +52,13 @@ impl LicenseView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        let settings = cx.global::<SettingsGlobal>().0.clone();
+        let settings = &cx.global::<SettingsGlobal>().0;
+        let wv_url = settings.widevine_url.clone().unwrap_or_default();
+        let wv_dev = opt_path_string(settings.widevine_device.as_deref());
+        let pr_url = settings.playready_url.clone().unwrap_or_default();
+        let pr_dev = opt_path_string(settings.playready_device.as_deref());
+        let default_headers = format_headers_lines(&settings.defaults.headers);
+        let headers_error = parse_headers_lines(&default_headers).err();
 
         let input_source = cx.new(|cx| {
             InputState::new(window, cx)
@@ -56,40 +67,28 @@ impl LicenseView {
         let wv_url_input = cx.new(|cx| {
             InputState::new(window, cx)
                 .placeholder("https://license.example.com/widevine")
-                .default_value(settings.widevine_url.clone().unwrap_or_default())
+                .default_value(wv_url)
         });
         let wv_device_input = cx.new(|cx| {
             InputState::new(window, cx)
                 .placeholder("Path to .wvd file")
-                .default_value(
-                    settings
-                        .widevine_device
-                        .as_ref()
-                        .map(|p| p.display().to_string())
-                        .unwrap_or_default(),
-                )
+                .default_value(wv_dev)
         });
         let pr_url_input = cx.new(|cx| {
             InputState::new(window, cx)
                 .placeholder("https://license.example.com/playready")
-                .default_value(settings.playready_url.clone().unwrap_or_default())
+                .default_value(pr_url)
         });
         let pr_device_input = cx.new(|cx| {
             InputState::new(window, cx)
                 .placeholder("Path to .prd file")
-                .default_value(
-                    settings
-                        .playready_device
-                        .as_ref()
-                        .map(|p| p.display().to_string())
-                        .unwrap_or_default(),
-                )
+                .default_value(pr_dev)
         });
         let headers_input = cx.new(|cx| {
             TextareaState::new(window, cx)
                 .rows(3)
                 .placeholder("Key: Value (one per line)")
-                .default_value(format_headers_lines(&settings.defaults.headers))
+                .default_value(default_headers)
         });
 
         let sub_input = cx.subscribe_in(
@@ -104,8 +103,9 @@ impl LicenseView {
         let sub_headers = cx.subscribe_in(
             &headers_input,
             window,
-            |_this, _, event: &InputEvent, _window, cx| {
+            |this, input, event: &InputEvent, _window, cx| {
                 if matches!(event, InputEvent::Change) {
+                    this.headers_error = parse_headers_lines(&input.read(cx).value()).err();
                     cx.notify();
                 }
             },
@@ -120,6 +120,7 @@ impl LicenseView {
             pr_device_input,
             options_open: false,
             headers_input,
+            headers_error,
             enable_widevine: true,
             enable_playready: false,
             requesting: false,
@@ -190,32 +191,6 @@ impl LicenseView {
         }
     }
 
-    fn browse_path_into(
-        target: Entity<InputState>,
-        prompt: &'static str,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let rx = cx.prompt_for_paths(gpui_kit::PathPromptOptions {
-            files: true,
-            directories: false,
-            multiple: false,
-            prompt: Some(prompt.into()),
-        });
-        cx.spawn_in(window, async move |_, cx| {
-            let Ok(Ok(Some(paths))) = rx.await else {
-                return;
-            };
-            let Some(path) = paths.into_iter().next() else {
-                return;
-            };
-            let _ = target.update_in(cx, |s, window, cx| {
-                s.set_value(path.display().to_string(), window, cx);
-            });
-        })
-        .detach();
-    }
-
     fn submit_license_request(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.requesting {
             return;
@@ -229,11 +204,18 @@ impl LicenseView {
             return;
         }
 
-        let Ok(headers) = parse_headers_lines(&self.headers_input.read(cx).value()) else {
-            self.options_open = true;
-            self.headers_input.focus_handle(cx).focus(window, cx);
-            cx.notify();
-            return;
+        let headers = match parse_headers_lines(&self.headers_input.read(cx).value()) {
+            Ok(parsed) => {
+                self.headers_error = None;
+                parsed
+            }
+            Err(err) => {
+                self.headers_error = Some(err);
+                self.options_open = true;
+                self.headers_input.focus_handle(cx).focus(window, cx);
+                cx.notify();
+                return;
+            }
         };
 
         let proxy = match validated_global_proxy(cx) {
@@ -252,37 +234,18 @@ impl LicenseView {
             .clone()
             .filter(|p| !p.as_os_str().is_empty());
 
-        let wv_url = self.wv_url_input.read(cx).value().trim().to_string();
-        let wv_dev = self.wv_device_input.read(cx).value().trim().to_string();
-        let pr_url = self.pr_url_input.read(cx).value().trim().to_string();
-        let pr_dev = self.pr_device_input.read(cx).value().trim().to_string();
-
         let req = LicenseRequest {
             input: input_raw,
             headers,
             cookies_file,
             proxy,
-            widevine_device: if wv_dev.is_empty() {
-                None
-            } else {
-                Some(PathBuf::from(wv_dev))
-            },
-            widevine_url: if wv_url.is_empty() {
-                None
-            } else {
-                Some(wv_url)
-            },
+            widevine_device: non_empty_string(&self.wv_device_input.read(cx).value())
+                .map(PathBuf::from),
+            widevine_url: non_empty_string(&self.wv_url_input.read(cx).value()),
             skip_widevine: !self.enable_widevine,
-            playready_device: if pr_dev.is_empty() {
-                None
-            } else {
-                Some(PathBuf::from(pr_dev))
-            },
-            playready_url: if pr_url.is_empty() {
-                None
-            } else {
-                Some(pr_url)
-            },
+            playready_device: non_empty_string(&self.pr_device_input.read(cx).value())
+                .map(PathBuf::from),
+            playready_url: non_empty_string(&self.pr_url_input.read(cx).value()),
             skip_playready: !self.enable_playready,
         };
 

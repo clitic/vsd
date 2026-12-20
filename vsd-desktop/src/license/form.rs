@@ -2,7 +2,7 @@ use gpui_kit::{
     AnyElement, Context, IntoElement, ParentElement, Styled, Window,
     assets::IconName as LucideIcon,
     component::{
-        ActiveTheme as _, Disableable as _, Icon, Sizable as _, StyledExt as _,
+        Disableable as _, Icon, Sizable as _, Size,
         alert::Alert,
         button::{Button, ButtonVariants as _},
         group_box::{GroupBox, GroupBoxVariants as _},
@@ -18,8 +18,9 @@ use gpui_kit::{
 use super::LicenseView;
 use crate::{
     drm::DrmSystem,
-    settings::parse_headers_lines,
-    widgets::{collapsible_section, field_label, headers_field, input_paste_button},
+    widgets::{
+        card_title, collapsible_section, field_label, headers_field, input_paste_button, pick_path,
+    },
 };
 
 impl LicenseView {
@@ -89,13 +90,7 @@ impl LicenseView {
                             .w_full()
                             .justify_between()
                             .items_center()
-                            .child(
-                                div()
-                                    .text_sm()
-                                    .font_semibold()
-                                    .text_color(cx.theme().foreground)
-                                    .child(title),
-                            )
+                            .child(card_title(title, cx))
                             .child(
                                 Switch::new(switch_id)
                                     .checked(enabled)
@@ -147,11 +142,21 @@ impl LicenseView {
                                             .label("Browse")
                                             .disabled(!enabled)
                                             .on_click(cx.listener(move |_, _, window, cx| {
-                                                LicenseView::browse_path_into(
-                                                    dev_target.clone(),
+                                                let target = dev_target.clone();
+                                                pick_path(
                                                     file_prompt,
+                                                    false,
                                                     window,
                                                     cx,
+                                                    move |path, window, cx| {
+                                                        target.update(cx, |s, cx| {
+                                                            s.set_value(
+                                                                path.display().to_string(),
+                                                                window,
+                                                                cx,
+                                                            );
+                                                        });
+                                                    },
                                                 );
                                             })),
                                     ),
@@ -172,7 +177,7 @@ impl LicenseView {
             }),
         );
 
-        let headers_error = parse_headers_lines(&self.headers_input.read(cx).value()).err();
+        let headers_error = self.headers_error.clone();
         let wv_card = self.render_drm_provider_card(DrmSystem::Widevine, cx);
         let pr_card = self.render_drm_provider_card(DrmSystem::PlayReady, cx);
 
@@ -223,11 +228,17 @@ impl LicenseView {
                                 .icon(Icon::new(LucideIcon::FolderOpen))
                                 .label("Browse")
                                 .on_click(cx.listener(move |_, _, window, cx| {
-                                    LicenseView::browse_path_into(
-                                        input_source.clone(),
+                                    let target = input_source.clone();
+                                    pick_path(
                                         "Select init.mp4 or playlist file",
+                                        false,
                                         window,
                                         cx,
+                                        move |path, window, cx| {
+                                            target.update(cx, |s, cx| {
+                                                s.set_value(path.display().to_string(), window, cx);
+                                            });
+                                        },
                                     );
                                 })),
                         )
@@ -248,10 +259,7 @@ impl LicenseView {
                         ),
                 )
                 .when_some(self.error_message.as_ref(), |el, err| {
-                    el.child(
-                        Alert::error("lic-error-alert", err.clone())
-                            .with_size(gpui_kit::component::Size::Small),
-                    )
+                    el.child(Alert::error("lic-error-alert", err.clone()).with_size(Size::Small))
                 })
                 .child(options_section),
         );

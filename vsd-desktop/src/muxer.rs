@@ -1,5 +1,7 @@
 use serde::{Deserialize, Serialize};
 use std::{
+    collections::HashSet,
+    ffi::OsString,
     path::{Path, PathBuf},
     process::Stdio,
 };
@@ -8,6 +10,8 @@ use vsd::{
     playlist::{MediaPlaylist, MediaType},
     tokio::{fs, process::Command},
 };
+
+use crate::util::STREAM_TYPE_ORDER;
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub enum MuxPlan {
@@ -52,21 +56,22 @@ pub fn format_download_target(mux_plan: &MuxPlan, temp_dir: &Path) -> String {
 }
 
 /// Computes the first 7 hex characters of the BLAKE3 hash of `{id1}+{id2}...`.
-pub fn compute_selection_hash(streams: &[MediaPlaylist]) -> String {
+pub fn compute_selection_hash(streams: &[&MediaPlaylist]) -> String {
     if streams.is_empty() {
         return "0000000".to_owned();
     }
-    let joined = streams
-        .iter()
-        .map(|s| s.id.as_str())
-        .collect::<Vec<_>>()
-        .join("+");
-    let full_hex = blake3::hash(joined.as_bytes()).to_hex();
-    full_hex[..7].to_owned()
+    let mut hasher = blake3::Hasher::new();
+    for (ix, stream) in streams.iter().enumerate() {
+        if ix > 0 {
+            hasher.update(b"+");
+        }
+        hasher.update(stream.id.as_bytes());
+    }
+    hasher.finalize().to_hex()[..7].to_owned()
 }
 
 /// Checks whether `selected` can be muxed by ffmpeg and returns the default container extension.
-pub fn default_container_ext(selected: &[MediaPlaylist]) -> Result<&'static str, String> {
+pub fn default_container_ext(selected: &[&MediaPlaylist]) -> Result<&'static str, String> {
     if selected.is_empty() {
         return Err("No streams selected.".to_owned());
     }
@@ -97,6 +102,20 @@ pub fn default_container_ext(selected: &[MediaPlaylist]) -> Result<&'static str,
     Ok(if sub_count > 0 { "mkv" } else { "mp4" })
 }
 
+fn sanitize_filename_token(raw: &str) -> String {
+    let trimmed = raw.trim();
+    let mut cleaned = String::with_capacity(trimmed.len());
+    for c in trimmed.chars() {
+        let mapped = match c {
+            '/' | '\\' | ':' | '*' | '?' | '"' | '<' | '>' | '|' => '-',
+            c if c.is_whitespace() || c.is_control() => '-',
+            c => c,
+        };
+        cleaned.push(mapped);
+    }
+    cleaned
+}
+
 /// Evaluates muxing rules:
 /// - Must have `decrypt == true` and `merge == true`.
 /// - Exactly 1 video stream and 0 undefined streams:
@@ -106,7 +125,7 @@ pub fn default_container_ext(selected: &[MediaPlaylist]) -> Result<&'static str,
 ///   - If `user_filename` has no extension, append the default extension.
 /// - All other cases do not mux streams at all.
 pub fn evaluate_mux_plan(
-    selected: &[MediaPlaylist],
+    selected: &[&MediaPlaylist],
     decrypt: bool,
     merge: bool,
     download_dir: &Path,
@@ -137,15 +156,7 @@ pub fn evaluate_mux_plan(
                 let Some(raw) = stream.language.as_deref() else {
                     continue;
                 };
-                let cleaned: String = raw
-                    .trim()
-                    .chars()
-                    .map(|c| match c {
-                        '/' | '\\' | ':' | '*' | '?' | '"' | '<' | '>' | '|' => '-',
-                        c if c.is_whitespace() || c.is_control() => '-',
-                        c => c,
-                    })
-                    .collect();
+                let cleaned = sanitize_filename_token(raw);
                 if !cleaned.is_empty() && !langs.contains(&cleaned) {
                     langs.push(cleaned);
                 }
@@ -215,25 +226,37 @@ pub fn validate_custom_output_filename(user_filename: &str) -> Result<(), String
 }
 
 /// Checks whether all selected streams already exist as finished unmuxed files in `temp_dir`.
-pub fn unmuxed_streams_downloaded(selected: &[MediaPlaylist], temp_dir: &Path) -> bool {
+pub fn unmuxed_streams_downloaded(selected: &[&MediaPlaylist], temp_dir: &Path) -> bool {
     if selected.is_empty() || !temp_dir.is_dir() {
         return false;
     }
+
+    let has_subtitles = selected
+        .iter()
+        .any(|s| s.media_type == MediaType::Subtitles);
+    let file_stems: Option<HashSet<OsString>> = has_subtitles.then(|| {
+        std::fs::read_dir(temp_dir)
+            .ok()
+            .into_iter()
+            .flatten()
+            .flatten()
+            .filter_map(|entry| {
+                let path = entry.path();
+                path.is_file().then(|| path.file_stem().map(OsString::from))
+            })
+            .flatten()
+            .collect()
+    });
+
     selected.iter().all(|stream| {
         let filename = stream.output_filename();
         if stream.media_type == MediaType::Subtitles {
             let Some(stem) = Path::new(&filename).file_stem() else {
                 return false;
             };
-            std::fs::read_dir(temp_dir)
-                .ok()
-                .into_iter()
-                .flatten()
-                .flatten()
-                .any(|entry| {
-                    let path = entry.path();
-                    path.is_file() && path.file_stem() == Some(stem)
-                })
+            file_stems
+                .as_ref()
+                .is_some_and(|stems| stems.contains(stem))
         } else {
             temp_dir.join(filename).is_file()
         }
@@ -260,15 +283,10 @@ pub fn check_output_conflict(
 }
 
 fn build_ffmpeg_args(streams: &[Stream], output: &Path) -> Result<Vec<String>, String> {
-    let ordered = [
-        MediaType::Video,
-        MediaType::Audio,
-        MediaType::Subtitles,
-        MediaType::Undefined,
-    ]
-    .iter()
-    .flat_map(|mt| streams.iter().filter(move |s| s.media_type == *mt))
-    .collect::<Vec<_>>();
+    let ordered: Vec<&Stream> = STREAM_TYPE_ORDER
+        .iter()
+        .flat_map(|mt| streams.iter().filter(move |s| s.media_type == *mt))
+        .collect();
 
     if ordered.is_empty() {
         return Err("No streams available for muxing.".to_owned());
