@@ -3,7 +3,6 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use gpui_kit::{App, Global};
 use serde::{Deserialize, Serialize};
 
 use super::{atomic_write_json, http::validate_proxy_url, non_empty_path};
@@ -15,33 +14,6 @@ pub const MIN_RETRIES: u8 = 1;
 pub const MAX_RETRIES: u8 = 20;
 pub const MIN_CONCURRENT_DOWNLOADS: u8 = 1;
 pub const MAX_CONCURRENT_DOWNLOADS: u8 = 5;
-
-/// Application settings stored in GPUI global state so views and the Settings
-/// screen stay synchronized without tight coupling.
-pub struct SettingsGlobal(pub AppSettings);
-
-impl Global for SettingsGlobal {}
-
-/// Read the active UI language from `SettingsGlobal`.
-pub fn active_language(cx: &App) -> Language {
-    cx.global::<SettingsGlobal>().0.language
-}
-
-/// Update `SettingsGlobal` and persist settings to disk when the value changed.
-pub fn update_and_save_settings<F>(cx: &mut App, mutate: F) -> Result<(), String>
-where
-    F: FnOnce(&mut AppSettings),
-{
-    let mut next = cx.global::<SettingsGlobal>().0.clone();
-    mutate(&mut next);
-    if next == cx.global::<SettingsGlobal>().0 {
-        return Ok(());
-    }
-    cx.global_mut::<SettingsGlobal>().0 = next.clone();
-    let save_res = save_settings(&next);
-    cx.refresh_windows();
-    save_res
-}
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]

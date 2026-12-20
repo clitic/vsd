@@ -26,37 +26,38 @@ use gpui_kit::{
     px, rems,
 };
 use vsd::{
-    PlaylistDownloader,
-    playlist::{KeyMethod, MasterPlaylist, MediaPlaylist, MediaType},
+    playlist::{KeyMethod, MediaPlaylist, MediaType},
     reqwest::Url,
     tokio::{runtime::Runtime, sync::oneshot},
 };
 
 use super::{
-    bordered_list, card_enter, card_title, col, collapsible_section, copy_button, error_alert,
-    field_label, headers_field, icon_button, input_paste_button, labeled_field, mono_entry_row,
-    new_input, parse_headers_or_focus, paste_clipboard_into_input, pick_into_input, pick_path, row,
-    scroll_page, sync_placeholders, textarea_field, warn_alert,
+    SettingsGlobal, active_language, bordered_list, card_enter, card_title, col,
+    collapsible_section, copy_button, error_alert, field_label, headers_field, icon_button,
+    input_paste_button, labeled_field, mono_entry_row, new_input, parse_headers_or_focus,
+    paste_clipboard_into_input, pick_into_input, pick_path, row, scroll_page, sync_placeholders,
+    textarea_field, warn_alert,
 };
 use crate::{
     core::{
         STREAM_TYPE_ORDER,
+        capture::count_netscape_cookies,
         downloads::{DownloadJobRequest, DownloadManager, StartJobError},
         drm::{
             DrmSystem, EncryptionSummary, StreamEncryptionInfo, can_start_decrypted_download,
-            inspect_streams_encryption, parse_keys_str, summarize_selected_encryption,
+            parse_keys_str, summarize_selected_encryption,
         },
-        fmt_bandwidth_kbps, fmt_channels, fmt_frame_rate, format_media_group,
-        http::{build_http_client, format_headers_lines, merge_headers, parse_headers_lines},
+        format_media_group,
+        http::{format_headers_lines, merge_headers, parse_headers_lines},
         muxer::{
             MuxPlan, compute_selection_hash, default_container_ext, evaluate_mux_plan,
             format_download_target, validate_custom_output_filename,
         },
-        non_empty_str, non_empty_string, opt_path_string,
-        settings::{
-            MAX_RETRIES, MAX_THREADS, MIN_RETRIES, MIN_THREADS, SettingsGlobal, active_language,
+        non_empty_string, opt_path_string,
+        playlist::{
+            LoadedPlaylist, ParsePlaylistRequest, StreamSummary, format_duration_hms,
+            parse_and_inspect_playlist, select_default_streams, summarize_stream,
         },
-        split_hms,
     },
     i18n::{self, Language},
 };
@@ -307,9 +308,7 @@ impl SaveView {
             cookies_netscape
                 .filter(|r| !r.trim().is_empty())
                 .map(|raw| {
-                    let cnt = vsd::cookie::Cookies::parse(raw.trim().as_bytes())
-                        .map(|c| c.len())
-                        .unwrap_or(0);
+                    let cnt = count_netscape_cookies(raw.trim().as_bytes()).unwrap_or(0);
                     (raw, cnt)
                 });
         cx.notify();
@@ -1187,8 +1186,12 @@ impl SaveView {
         };
         cells.push(trailing);
 
+        let row_id = SharedString::from(format!("stream-row-{ix}-{}", summary.stream_id));
+        let cb_id = SharedString::from(format!("stream-cb-{ix}-{}", summary.stream_id));
+        let body_id = SharedString::from(format!("stream-body-{ix}-{}", summary.stream_id));
+
         h_flex()
-            .id(summary.row_id.clone())
+            .id(row_id)
             .w_full()
             .min_w_0()
             .items_center()
@@ -1196,18 +1199,16 @@ impl SaveView {
             .border_color(cx.theme().border)
             .bg(if checked { active_bg } else { default_bg })
             .hover(move |s| s.bg(if checked { active_hover_bg } else { hover_bg }))
-            .child(
-                div().pl_3().py_2().flex_shrink_0().cursor_pointer().child(
-                    Checkbox::new(summary.cb_id.clone())
-                        .checked(checked)
-                        .on_change(cx.listener(move |this, next, w, cx| {
-                            this.set_stream_selected(ix, *next, w, cx)
-                        })),
+            .child(div().pl_3().py_2().flex_shrink_0().cursor_pointer().child(
+                Checkbox::new(cb_id).checked(checked).on_change(
+                    cx.listener(move |this, next, w, cx| {
+                        this.set_stream_selected(ix, *next, w, cx)
+                    }),
                 ),
-            )
+            ))
             .child(
                 h_flex()
-                    .id(summary.body_id.clone())
+                    .id(body_id)
                     .flex_1()
                     .min_w_0()
                     .items_center()
@@ -1577,134 +1578,4 @@ fn sync_default_cookies_input(
         input.update(cx, |inp, cx| inp.set_value(next, window, cx));
     }
     *last = cur;
-}
-
-#[derive(Clone, Debug)]
-struct ParsePlaylistRequest {
-    input: String,
-    base_url: Option<String>,
-    headers: Vec<(String, String)>,
-    cookies_netscape: Option<String>,
-    cookies_file: Option<PathBuf>,
-    proxy: Option<String>,
-    query: Option<String>,
-    clip: Option<String>,
-    retries: u8,
-    threads: u8,
-}
-
-#[derive(Clone, Debug)]
-struct LoadedPlaylist {
-    master: MasterPlaylist,
-    encryption_infos: Vec<StreamEncryptionInfo>,
-}
-
-async fn parse_and_inspect_playlist(req: ParsePlaylistRequest) -> Result<LoadedPlaylist, String> {
-    let client = build_http_client(
-        &req.headers,
-        req.cookies_netscape.as_deref(),
-        req.cookies_file.as_deref(),
-        req.proxy.as_deref(),
-    )?;
-    let mut dl = PlaylistDownloader::new(&client)
-        .retries(req.retries.clamp(MIN_RETRIES, MAX_RETRIES))
-        .threads(req.threads.clamp(MIN_THREADS, MAX_THREADS));
-    if let Some(base) = non_empty_str(req.base_url.as_deref()) {
-        dl = dl.base_url(
-            base.parse::<Url>()
-                .map_err(|e| format!("Invalid base URL '{base}': {e}"))?,
-        );
-    }
-    if let Some(q) = non_empty_str(req.query.as_deref()) {
-        dl = dl.query(q);
-    }
-    if let Some(clip) = non_empty_str(req.clip.as_deref()) {
-        dl = dl.clip(clip).map_err(|e| e.to_string())?;
-    }
-    let master = dl
-        .parse(req.input.trim(), false)
-        .await
-        .map_err(|e| format!("Failed to parse playlist: {e}"))?;
-    let encryption_infos = inspect_streams_encryption(dl.get_config(), &master.streams).await;
-    Ok(LoadedPlaylist {
-        master,
-        encryption_infos,
-    })
-}
-
-fn select_default_streams(streams: &[MediaPlaylist]) -> Vec<usize> {
-    let mut out = Vec::new();
-    for target in [MediaType::Video, MediaType::Audio, MediaType::Subtitles] {
-        if let Some(ix) = streams.iter().position(|s| s.media_type == target) {
-            out.push(ix);
-        }
-    }
-    for (ix, s) in streams.iter().enumerate() {
-        if s.media_type == MediaType::Undefined && !out.contains(&ix) {
-            out.push(ix);
-        }
-    }
-    out
-}
-
-#[derive(Clone, Debug)]
-struct StreamSummary {
-    index: usize,
-    row_id: SharedString,
-    cb_id: SharedString,
-    body_id: SharedString,
-    media_type: MediaType,
-    primary_label: String,
-    bandwidth_label: String,
-    codecs_label: String,
-    extra_label: String,
-    segment_count: usize,
-    total_duration_secs: f32,
-    live: bool,
-}
-
-fn summarize_stream(index: usize, s: &MediaPlaylist) -> StreamSummary {
-    let primary_label = match s.media_type {
-        MediaType::Video => s
-            .resolution
-            .map(|(w, h)| format!("{w}x{h}"))
-            .unwrap_or_else(|| "Video".to_owned()),
-        MediaType::Audio | MediaType::Subtitles => {
-            s.language.clone().unwrap_or_else(|| "und".to_owned())
-        }
-        MediaType::Undefined => s.uri.clone(),
-    };
-    let extra_label = match s.media_type {
-        MediaType::Video => fmt_frame_rate(s.frame_rate),
-        MediaType::Audio => fmt_channels(s.channels),
-        MediaType::Subtitles => Some(s.extension().to_owned()),
-        MediaType::Undefined => None,
-    }
-    .unwrap_or_else(|| "-".to_owned());
-
-    StreamSummary {
-        index,
-        row_id: SharedString::from(format!("stream-row-{index}-{}", s.id)),
-        cb_id: SharedString::from(format!("stream-cb-{index}-{}", s.id)),
-        body_id: SharedString::from(format!("stream-body-{index}-{}", s.id)),
-        media_type: s.media_type.clone(),
-        primary_label,
-        bandwidth_label: fmt_bandwidth_kbps(s.bandwidth).unwrap_or_else(|| "-".to_owned()),
-        codecs_label: non_empty_str(s.codecs.as_deref())
-            .map(str::to_owned)
-            .unwrap_or_else(|| "-".to_owned()),
-        extra_label,
-        segment_count: s.segments.len(),
-        total_duration_secs: s.segments.iter().map(|seg| seg.duration).sum(),
-        live: s.live,
-    }
-}
-
-fn format_duration_hms(secs: f32) -> String {
-    let (h, m, s) = split_hms(secs.max(0.0).round() as u64);
-    if h > 0 {
-        format!("{h}:{m:02}:{s:02}")
-    } else {
-        format!("{m}:{s:02}")
-    }
 }

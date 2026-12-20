@@ -26,8 +26,8 @@ use gpui_kit::{
 use vsd::{playlist::MediaType, progress::Eta};
 
 use super::{
-    bordered_list, card_enter, col, collapsible_section, ellipsis_div, error_alert, icon_button,
-    list_row, page_header, row,
+    active_language, bordered_list, card_enter, col, collapsible_section, ellipsis_div,
+    error_alert, icon_button, list_row, page_header, row,
 };
 use crate::{
     core::{
@@ -35,9 +35,7 @@ use crate::{
             DownloadJobSnapshot, DownloadManager, DownloadStatus, StreamDownloadStatus,
             StreamProgressSnapshot,
         },
-        format_bytes,
-        settings::active_language,
-        split_hms,
+        format_bytes, split_hms,
     },
     i18n::{self, Language},
 };

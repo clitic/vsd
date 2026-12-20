@@ -6,8 +6,8 @@ use gpui_kit::{
     div,
 };
 
-use super::{col, grouped_card, row, scroll_page};
-use crate::{core::settings::active_language, i18n};
+use super::{active_language, col, grouped_card, row, scroll_page};
+use crate::i18n;
 
 pub struct AboutView;
 

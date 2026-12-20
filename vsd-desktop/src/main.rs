@@ -13,8 +13,8 @@ use gpui_kit::{
 };
 
 use crate::{
-    core::settings::{SettingsGlobal, load_settings},
-    ui::app::VsdApp,
+    core::settings::load_settings,
+    ui::{SettingsGlobal, app::VsdApp},
 };
 
 fn main() {

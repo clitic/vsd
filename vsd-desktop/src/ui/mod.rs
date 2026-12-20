@@ -10,8 +10,8 @@ use std::{path::PathBuf, time::Duration};
 
 use gpui_kit::{
     AnyElement, App, AppContext as _, ClickEvent, ClipboardItem, Div, ElementId, Entity,
-    Focusable as _, InteractiveElement as _, IntoElement, MouseButton, ParentElement, SharedString,
-    StatefulInteractiveElement as _, Styled, Window,
+    Focusable as _, Global, InteractiveElement as _, IntoElement, MouseButton, ParentElement,
+    SharedString, StatefulInteractiveElement as _, Styled, Window,
     assets::IconName as LucideIcon,
     component::{
         ActiveTheme as _, Disableable as _, Icon, Sizable as _, Size, StyledExt as _,
@@ -34,9 +34,39 @@ use gpui_kit::{
 };
 
 use crate::{
-    core::{http::parse_headers_lines, settings::active_language},
+    core::{
+        http::parse_headers_lines,
+        settings::{AppSettings, save_settings},
+    },
     i18n::{self, Language},
 };
+
+/// Application settings stored in GPUI global state so views and the Settings
+/// screen stay synchronized without tight coupling.
+pub struct SettingsGlobal(pub AppSettings);
+
+impl Global for SettingsGlobal {}
+
+/// Read the active UI language from `SettingsGlobal`.
+fn active_language(cx: &App) -> Language {
+    cx.global::<SettingsGlobal>().0.language
+}
+
+/// Update `SettingsGlobal` and persist settings to disk when the value changed.
+fn update_and_save_settings<F>(cx: &mut App, mutate: F) -> Result<(), String>
+where
+    F: FnOnce(&mut AppSettings),
+{
+    let mut next = cx.global::<SettingsGlobal>().0.clone();
+    mutate(&mut next);
+    if next == cx.global::<SettingsGlobal>().0 {
+        return Ok(());
+    }
+    cx.global_mut::<SettingsGlobal>().0 = next.clone();
+    let save_res = save_settings(&next);
+    cx.refresh_windows();
+    save_res
+}
 
 fn page_enter<E: IntoElement + Styled + 'static>(
     el: E,

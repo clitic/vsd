@@ -22,7 +22,9 @@ use gpui_kit::{
 use vsd::tokio::{self, sync::mpsc};
 
 use super::{
+    SettingsGlobal,
     about::AboutView,
+    active_language,
     capture::{CaptureToSaveEvent, CaptureView},
     downloads::DownloadsView,
     license::LicenseView,
@@ -34,7 +36,6 @@ use crate::{
     core::{
         downloads::{DownloadManager, DownloadManagerEvent, DownloadStatus},
         format_bytes,
-        settings::{SettingsGlobal, active_language},
     },
     i18n::{self, Language},
 };
