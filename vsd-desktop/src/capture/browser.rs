@@ -1,19 +1,27 @@
-use std::{fmt::Write as _, path::PathBuf};
+use std::{
+    fmt::Write as _,
+    path::{Path, PathBuf},
+};
 
 use base64::Engine;
 use chromiumoxide::{
     Browser, BrowserConfig,
-    cdp::browser_protocol::network::{EventRequestWillBeSent, Request, ResourceType},
+    cdp::browser_protocol::network::{
+        Cookie as BrowserCookie, CookieParam, EventRequestWillBeSent, Request, ResourceType,
+        TimeSinceEpoch,
+    },
 };
 use serde_json::Value;
 use tokio_stream::StreamExt;
 use vsd::{
+    cookie::Cookies,
     tokio::{self, fs, sync::mpsc},
     tokio_util::sync::CancellationToken,
 };
 
-use super::cookies::{browser_cookies_to_netscape, netscape_to_cookie_params};
-use crate::core::util::{non_empty_path, non_empty_str};
+use crate::core::{non_empty_path, non_empty_str};
+
+pub(super) const DEFAULT_CAPTURE_EXTENSIONS: [&str; 3] = [".m3u", ".m3u8", ".mpd"];
 
 #[derive(Clone, Debug)]
 pub(super) struct CaptureOptions {
@@ -46,58 +54,45 @@ pub(super) enum CaptureEvent {
 }
 
 #[derive(Clone)]
-pub(super) struct CaptureSessionHandle {
-    token: CancellationToken,
-}
-
+pub(super) struct CaptureSessionHandle(CancellationToken);
 impl CaptureSessionHandle {
     pub fn stop(&self) {
-        self.token.cancel();
+        self.0.cancel();
     }
 }
 
-pub(super) const DEFAULT_CAPTURE_EXTENSIONS: [&str; 3] = [".m3u", ".m3u8", ".mpd"];
+pub(super) fn count_netscape_cookies_in_file(path: &Path) -> Result<usize, String> {
+    let raw = std::fs::read(path)
+        .map_err(|e| format!("Failed to read cookies file '{}': {e}", path.display()))?;
+    Cookies::parse(&raw)
+        .map(|c| c.len())
+        .map_err(|e| format!("Could not parse cookies from '{}': {e}", path.display()))
+}
 
-/// Deduplicate captured requests by `(method, url)`, updating metadata in place
-/// while preserving the existing entry's ID so UI lists do not flicker or duplicate.
 pub(super) fn upsert_captured_request(list: &mut Vec<CapturedRequest>, req: CapturedRequest) {
     if let Some(existing) = list
         .iter_mut()
-        .find(|item| item.url == req.url && item.method == req.method)
+        .find(|i| i.url == req.url && i.method == req.method)
     {
-        existing.resource_type = req.resource_type;
-        existing.headers = req.headers;
-        existing.post_data = req.post_data;
-        existing.curl_command = req.curl_command;
-        existing.captured_cookies_netscape = req.captured_cookies_netscape;
-        existing.cookie_count = req.cookie_count;
+        *existing = CapturedRequest {
+            id: existing.id,
+            ..req
+        };
     } else {
         list.push(req);
     }
 }
 
-pub(super) fn matches_capture_url(raw_url: &str, extensions: &[String]) -> bool {
+fn matches_capture_url(raw_url: &str, extensions: &[String]) -> bool {
     if extensions.is_empty() {
         return true;
     }
-    let clean_url = raw_url
+    let clean = raw_url
         .split(['?', '#'])
         .next()
         .unwrap_or(raw_url)
         .to_ascii_lowercase();
-    extensions.iter().any(|ext| clean_url.ends_with(ext))
-}
-
-fn parse_resource_types(tokens: &[String]) -> Result<Vec<ResourceType>, String> {
-    let mut parsed = Vec::with_capacity(tokens.len());
-    for token in tokens {
-        let rt = token
-            .trim()
-            .parse::<ResourceType>()
-            .map_err(|_| format!("Unknown browser resource type '{token}'."))?;
-        parsed.push(rt);
-    }
-    Ok(parsed)
+    extensions.iter().any(|ext| clean.ends_with(ext))
 }
 
 pub(super) fn start_capture_session(
@@ -107,15 +102,13 @@ pub(super) fn start_capture_session(
 ) -> CaptureSessionHandle {
     let token = CancellationToken::new();
     let session_token = token.clone();
-
     rt.spawn(async move {
         if let Err(err) = run_capture(options, session_token, &tx).await {
             let _ = tx.send(CaptureEvent::Error(err));
         }
         let _ = tx.send(CaptureEvent::Stopped);
     });
-
-    CaptureSessionHandle { token }
+    CaptureSessionHandle(token)
 }
 
 async fn run_capture(
@@ -123,27 +116,34 @@ async fn run_capture(
     token: CancellationToken,
     tx: &mpsc::UnboundedSender<CaptureEvent>,
 ) -> Result<(), String> {
-    let resource_types = parse_resource_types(&options.resource_types)?;
-    let extensions = options
+    let resource_types: Vec<ResourceType> = options
+        .resource_types
+        .iter()
+        .map(|t| {
+            t.trim()
+                .parse::<ResourceType>()
+                .map_err(|_| format!("Unknown browser resource type '{t}'."))
+        })
+        .collect::<Result<_, _>>()?;
+    let extensions: Vec<String> = options
         .extensions
         .iter()
         .map(|e| e.trim().to_ascii_lowercase())
         .filter(|e| !e.is_empty())
-        .collect::<Vec<_>>();
+        .collect();
 
-    let mut config = BrowserConfig::builder()
+    let mut cfg = BrowserConfig::builder()
         .disable_default_args()
         .args(["no-first-run", "no-default-browser-check"])
         .arg(("disable-blink-features", "AutomationControlled"))
         .arg(("lang", "en_US"))
         .viewport(None)
         .with_head();
-
     if let Some(proxy) = non_empty_str(options.proxy.as_deref()) {
-        config = config.arg(("proxy-server", proxy));
+        cfg = cfg.arg(("proxy-server", proxy));
     }
 
-    let built = config
+    let built = cfg
         .build()
         .map_err(|e| format!("Failed to configure Chrome/Chromium: {e}"))?;
     let (mut browser, mut handler) = Browser::launch(built)
@@ -175,61 +175,42 @@ async fn run_capture(
         .new_page("about:blank")
         .await
         .map_err(|e| format!("Failed to open browser tab: {e}"))?;
-
-    let mut request_events = page
+    let mut events = page
         .event_listener::<EventRequestWillBeSent>()
         .await
         .map_err(|e| format!("Failed to attach network listener: {e}"))?;
 
     let _ = tx.send(CaptureEvent::Started);
-
     page.goto(options.url.trim())
         .await
         .map_err(|e| format!("Failed to navigate to '{}': {e}", options.url))?;
 
     let mut next_id = 1u64;
-
     loop {
         tokio::select! {
             _ = token.cancelled() => break,
-            maybe_event = request_events.next() => {
-                let Some(event) = maybe_event else {
-                    break;
-                };
-                let Some(resource_type) = &event.r#type else {
-                    continue;
-                };
-                if !resource_types.iter().any(|rt| rt == resource_type) {
+            maybe_event = events.next() => {
+                let Some(ev) = maybe_event else { break; };
+                let Some(rt) = &ev.r#type else { continue; };
+                if !resource_types.contains(rt) || !matches_capture_url(&ev.request.url, &extensions) {
                     continue;
                 }
-                let raw_url = event.request.url.as_str();
-                if !matches_capture_url(raw_url, &extensions) {
-                    continue;
-                }
-
                 let cookies = browser.get_cookies().await.unwrap_or_default();
-                let netscape = browser_cookies_to_netscape(&cookies);
-                let headers = extract_headers(&event.request);
-                let post_data = extract_post_data(&event.request);
-                let curl_command = build_curl_command_parts(
-                    &event.request.method,
-                    &event.request.url,
-                    &headers,
-                    post_data.as_deref(),
-                );
-                let captured = CapturedRequest {
+                let headers = extract_headers(&ev.request);
+                let post_data = extract_post_data(&ev.request);
+                let curl_command = build_curl(&ev.request.method, &ev.request.url, &headers, post_data.as_deref());
+                let _ = tx.send(CaptureEvent::RequestCaptured(CapturedRequest {
                     id: next_id,
-                    method: event.request.method.clone(),
-                    url: event.request.url.clone(),
-                    resource_type: format!("{resource_type:?}").to_ascii_lowercase(),
+                    method: ev.request.method.clone(),
+                    url: ev.request.url.clone(),
+                    resource_type: format!("{rt:?}").to_ascii_lowercase(),
                     headers,
                     post_data,
                     curl_command,
-                    captured_cookies_netscape: netscape,
+                    captured_cookies_netscape: browser_cookies_to_netscape(&cookies),
                     cookie_count: cookies.len(),
-                };
+                }));
                 next_id += 1;
-                let _ = tx.send(CaptureEvent::RequestCaptured(captured));
             }
         }
     }
@@ -240,28 +221,21 @@ async fn run_capture(
     Ok(())
 }
 
-fn extract_headers(request: &Request) -> Vec<(String, String)> {
-    let mut out = Vec::new();
-    if let Value::Object(obj) = request.headers.inner() {
-        out.reserve(obj.len());
-        for (key, value) in obj {
-            if key.eq_ignore_ascii_case("content-length") || key.starts_with(':') {
-                continue;
-            }
-            if let Some(val) = value.as_str() {
-                out.push((key.clone(), val.to_owned()));
-            }
-        }
-    }
-    out
+fn extract_headers(req: &Request) -> Vec<(String, String)> {
+    let Value::Object(obj) = req.headers.inner() else {
+        return Vec::new();
+    };
+    obj.iter()
+        .filter(|(k, _)| !k.eq_ignore_ascii_case("content-length") && !k.starts_with(':'))
+        .filter_map(|(k, v)| v.as_str().map(|s| (k.clone(), s.to_owned())))
+        .collect()
 }
 
-fn extract_post_data(request: &Request) -> Option<String> {
-    let entries = request.post_data_entries.as_ref()?;
+fn extract_post_data(req: &Request) -> Option<String> {
     let mut body = String::new();
-    for entry in entries {
-        if let Some(b64_str) = &entry.bytes
-            && let Ok(decoded) = base64::engine::general_purpose::STANDARD.decode(b64_str)
+    for entry in req.post_data_entries.as_ref()? {
+        if let Some(b64) = &entry.bytes
+            && let Ok(decoded) = base64::engine::general_purpose::STANDARD.decode(b64)
         {
             body.push_str(&String::from_utf8_lossy(&decoded));
         }
@@ -269,7 +243,7 @@ fn extract_post_data(request: &Request) -> Option<String> {
     (!body.is_empty()).then_some(body)
 }
 
-fn write_shell_single_quoted(out: &mut String, value: &str) {
+fn quote_sh(out: &mut String, value: &str) {
     out.push('\'');
     for ch in value.chars() {
         if ch == '\'' {
@@ -281,33 +255,96 @@ fn write_shell_single_quoted(out: &mut String, value: &str) {
     out.push('\'');
 }
 
-pub(super) fn build_curl_command_parts(
-    method: &str,
-    url: &str,
-    headers: &[(String, String)],
-    post_data: Option<&str>,
-) -> String {
-    let mut cmd = String::with_capacity(64 + url.len() + headers.len() * 32);
-    let _ = write!(cmd, "curl -X {method}");
-    for (key, value) in headers {
-        if key.eq_ignore_ascii_case("content-length") {
-            continue;
+fn build_curl(method: &str, url: &str, headers: &[(String, String)], post: Option<&str>) -> String {
+    let mut cmd = format!("curl -X {method}");
+    for (k, v) in headers {
+        if !k.eq_ignore_ascii_case("content-length") {
+            cmd.push_str(" -H ");
+            quote_sh(&mut cmd, &format!("{k}: {v}"));
         }
-        cmd.push_str(" -H ");
-        let mut header_line = String::with_capacity(key.len() + 2 + value.len());
-        header_line.push_str(key);
-        header_line.push_str(": ");
-        header_line.push_str(value);
-        write_shell_single_quoted(&mut cmd, &header_line);
     }
-    if let Some(body) = post_data
-        && !body.is_empty()
-    {
+    if let Some(body) = post.filter(|b| !b.is_empty()) {
         cmd.push_str(" -d ");
-        write_shell_single_quoted(&mut cmd, body);
+        quote_sh(&mut cmd, body);
     }
     cmd.push(' ');
-    write_shell_single_quoted(&mut cmd, url);
+    quote_sh(&mut cmd, url);
     cmd.push_str(" --compressed");
     cmd
+}
+
+fn browser_cookies_to_netscape(cookies: &[BrowserCookie]) -> String {
+    let mut out = String::from(
+        "# Netscape HTTP Cookie File\n# https://curl.se/docs/http-cookies.html\n# This file was generated by vsd-desktop!\n\n",
+    );
+    for c in cookies {
+        let prefix = if c.http_only { "#HttpOnly_" } else { "" };
+        let sub = if c.domain.starts_with('.') {
+            "TRUE"
+        } else {
+            "FALSE"
+        };
+        let sec = if c.secure { "TRUE" } else { "FALSE" };
+        let exp = if c.expires.is_finite() && c.expires > 0.0 {
+            c.expires as i64
+        } else {
+            0
+        };
+        let _ = writeln!(
+            out,
+            "{prefix}{}\t{sub}\t{}\t{sec}\t{exp}\t{}\t{}",
+            c.domain, c.path, c.name, c.value
+        );
+    }
+    out
+}
+
+fn netscape_to_cookie_params(raw: &[u8]) -> Result<Vec<CookieParam>, String> {
+    let text = std::str::from_utf8(raw).map_err(|e| format!("Cookies file is not UTF-8: {e}"))?;
+    Cookies::parse(raw).map_err(|e| format!("Invalid cookies file: {e}"))?;
+    let mut params = Vec::new();
+    for line in text
+        .lines()
+        .map(|l| l.trim_end_matches('\r'))
+        .filter(|l| !l.is_empty())
+    {
+        let (http_only, eff) = match line.strip_prefix("#HttpOnly_") {
+            Some(rest) => (true, rest),
+            None if line.starts_with('#') => continue,
+            None => (false, line),
+        };
+        let cols: Vec<&str> = eff.split('\t').collect();
+        if cols.len() != 7 {
+            continue;
+        }
+        let (domain, path, name, value) = (cols[0], cols[2], cols[5], cols[6]);
+        let secure = cols[3].eq_ignore_ascii_case("true");
+        let expires = cols[4].parse::<i64>().unwrap_or(0);
+        let url = format!(
+            "{}://{}{}",
+            if secure { "https" } else { "http" },
+            domain.strip_prefix('.').unwrap_or(domain),
+            if path.starts_with('/') { path } else { "/" }
+        );
+        let mut b = CookieParam::builder()
+            .name(name)
+            .value(value)
+            .url(url)
+            .secure(secure)
+            .http_only(http_only);
+        if !domain.is_empty() {
+            b = b.domain(domain);
+        }
+        if !path.is_empty() {
+            b = b.path(path);
+        }
+        if expires > 0 {
+            b = b.expires(TimeSinceEpoch::new(expires as f64));
+        }
+        params.push(
+            b.build()
+                .map_err(|e| format!("Failed to build cookie param '{name}': {e}"))?,
+        );
+    }
+    Ok(params)
 }

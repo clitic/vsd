@@ -22,12 +22,10 @@ use super::{
 };
 use crate::{
     core::{
-        drm::StreamEncryptionInfo,
-        settings::active_language,
-        stream::{STREAM_TYPE_ORDER, format_media_group},
+        STREAM_TYPE_ORDER, drm::StreamEncryptionInfo, format_media_group, settings::active_language,
     },
     i18n,
-    ui::widgets::{bordered_list, card_enter, card_title, field_label},
+    ui::{bordered_list, card_enter, card_title, field_label},
 };
 
 const COL_PRIMARY: Option<f32> = Some(92.0);
@@ -99,60 +97,67 @@ impl SaveView {
         let total_count = loaded.master.streams.len();
         let is_default = self.selected_indices == self.default_selected_indices;
 
-        let header =
-            h_flex()
-                .w_full()
-                .items_center()
-                .justify_between()
-                .gap_3()
-                .flex_wrap()
-                .child(card_title(i18n::save::available_streams(l), cx))
-                .child(
-                    h_flex()
-                        .items_center()
-                        .gap_3()
-                        .child(
-                            div()
-                                .text_xs()
-                                .text_color(cx.theme().muted_foreground)
-                                .child(i18n::save::selected_count(l, selected_count, total_count)),
-                        )
-                        .child(
-                            h_flex()
-                                .items_center()
-                                .gap_1()
-                                .child(
-                                    Button::new("fmt-select-all")
-                                        .ghost()
-                                        .xsmall()
-                                        .label(i18n::save::select_all(l))
-                                        .disabled(total_count == 0 || selected_count == total_count)
-                                        .on_click(cx.listener(|this, _, w, cx| {
-                                            this.select_all_streams(w, cx)
-                                        })),
-                                )
-                                .child(
-                                    Button::new("fmt-select-none")
-                                        .ghost()
-                                        .xsmall()
-                                        .label(i18n::save::select_none(l))
-                                        .disabled(selected_count == 0)
-                                        .on_click(cx.listener(|this, _, w, cx| {
-                                            this.clear_selected_streams(w, cx)
-                                        })),
-                                )
-                                .child(
-                                    Button::new("fmt-select-reset")
-                                        .ghost()
-                                        .xsmall()
-                                        .label(i18n::save::select_reset(l))
-                                        .disabled(total_count == 0 || is_default)
-                                        .on_click(cx.listener(|this, _, w, cx| {
-                                            this.reset_selected_streams(w, cx)
-                                        })),
-                                ),
-                        ),
-                );
+        let header = h_flex()
+            .w_full()
+            .items_center()
+            .justify_between()
+            .gap_3()
+            .flex_wrap()
+            .child(card_title(i18n::save::available_streams(l), cx))
+            .child(
+                h_flex()
+                    .items_center()
+                    .gap_3()
+                    .child(
+                        div()
+                            .text_xs()
+                            .text_color(cx.theme().muted_foreground)
+                            .child(i18n::save::selected_count(l, selected_count, total_count)),
+                    )
+                    .child(
+                        h_flex()
+                            .items_center()
+                            .gap_1()
+                            .child(
+                                Button::new("fmt-select-all")
+                                    .ghost()
+                                    .xsmall()
+                                    .label(i18n::save::select_all(l))
+                                    .disabled(total_count == 0 || selected_count == total_count)
+                                    .on_click(cx.listener(|this, _, w, cx| {
+                                        this.selected_indices =
+                                            (0..this.stream_summaries.len()).collect();
+                                        this.refresh_selection_state(w, cx);
+                                        cx.notify();
+                                    })),
+                            )
+                            .child(
+                                Button::new("fmt-select-none")
+                                    .ghost()
+                                    .xsmall()
+                                    .label(i18n::save::select_none(l))
+                                    .disabled(selected_count == 0)
+                                    .on_click(cx.listener(|this, _, w, cx| {
+                                        this.selected_indices.clear();
+                                        this.refresh_selection_state(w, cx);
+                                        cx.notify();
+                                    })),
+                            )
+                            .child(
+                                Button::new("fmt-select-reset")
+                                    .ghost()
+                                    .xsmall()
+                                    .label(i18n::save::select_reset(l))
+                                    .disabled(total_count == 0 || is_default)
+                                    .on_click(cx.listener(|this, _, w, cx| {
+                                        this.selected_indices =
+                                            this.default_selected_indices.clone();
+                                        this.refresh_selection_state(w, cx);
+                                        cx.notify();
+                                    })),
+                            ),
+                    ),
+            );
 
         let group_blocks: Vec<AnyElement> = STREAM_TYPE_ORDER
             .iter()

@@ -1,6 +1,5 @@
 use serde::{Deserialize, Serialize};
 
-/// Supported UI languages.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
 pub enum Language {
     #[default]
@@ -22,8 +21,8 @@ impl Language {
 }
 
 #[inline]
-pub fn pick(language: Language, en: &'static str, zh: &'static str) -> &'static str {
-    match language {
+pub fn pick(l: Language, en: &'static str, zh: &'static str) -> &'static str {
+    match l {
         Language::En => en,
         Language::ZhCn => zh,
     }
@@ -31,11 +30,15 @@ pub fn pick(language: Language, en: &'static str, zh: &'static str) -> &'static 
 
 macro_rules! tr {
     ($($name:ident => ($en:expr, $zh:expr)),* $(,)?) => {
-        $(
-            pub fn $name(l: super::Language) -> &'static str {
-                super::pick(l, $en, $zh)
-            }
-        )*
+        $(pub fn $name(l: super::Language) -> &'static str { super::pick(l, $en, $zh) })*
+    };
+}
+
+macro_rules! tf {
+    ($($name:ident($($arg:ident: $ty:ty),*) => ($en:literal, $zh:literal)),* $(,)?) => {
+        $(pub fn $name(l: super::Language, $($arg: $ty),*) -> String {
+            match l { super::Language::En => format!($en), super::Language::ZhCn => format!($zh) }
+        })*
     };
 }
 
@@ -66,24 +69,10 @@ pub mod common {
         drm_other => ("Other", "其他"),
         unmuxed => ("Unmuxed", "未封装"),
     }
-
-    pub fn download_finished(l: super::Language, target: &str) -> String {
-        match l {
-            super::Language::En => format!("{target} download finished."),
-            super::Language::ZhCn => format!("{target} 下载完成。"),
-        }
-    }
-    pub fn download_started(l: super::Language, target: &str) -> String {
-        match l {
-            super::Language::En => format!("{target} download started."),
-            super::Language::ZhCn => format!("{target} 已开始下载。"),
-        }
-    }
-    pub fn dir_not_found(l: super::Language, path: &str) -> String {
-        match l {
-            super::Language::En => format!("Directory '{path}' does not exist yet."),
-            super::Language::ZhCn => format!("目录“{path}”尚不存在。"),
-        }
+    tf! {
+        download_finished(target: &str) => ("{target} download finished.", "{target} 下载完成。"),
+        download_started(target: &str) => ("{target} download started.", "{target} 已开始下载。"),
+        dir_not_found(path: &str) => ("Directory '{path}' does not exist yet.", "目录“{path}”尚不存在。"),
     }
 }
 
@@ -103,7 +92,6 @@ pub mod about {
 
 pub mod capture {
     use super::Language;
-
     tr! {
         title => ("Capture Streams", "捕获流"),
         subtitle => ("Launch a Chrome/Chromium window and sniff live playlist requests (.m3u, .m3u8, .mpd).", "启动 Chrome/Chromium 窗口并嗅探实时播放列表请求（.m3u、.m3u8、.mpd）。"),
@@ -121,7 +109,12 @@ pub mod capture {
         copied_curl => ("Copied request as cURL command.", "已将请求复制为 cURL 命令。"),
         err_empty_url => ("Enter a webpage URL before starting capture.", "开始捕获前请输入网页 URL。"),
     }
-
+    tf! {
+        attached_cookies(file_name: &str) => ("Attached cookies from {file_name}", "已从 {file_name} 附加 Cookies"),
+        count(count: usize) => ("{count} captured", "已捕获 {count} 条"),
+        headers_tag(count: usize) => ("{count} header(s)", "{count} 个请求头"),
+        cookies_tag(count: usize) => ("{count} cookie(s)", "{count} 条 Cookies"),
+    }
     pub fn attached_cookies_count(l: Language, count: usize, file_name: &str) -> String {
         match l {
             Language::En => format!(
@@ -131,35 +124,10 @@ pub mod capture {
             Language::ZhCn => format!("已从 {file_name} 附加 {count} 条 Cookies"),
         }
     }
-    pub fn attached_cookies(l: Language, file_name: &str) -> String {
-        match l {
-            Language::En => format!("Attached cookies from {file_name}"),
-            Language::ZhCn => format!("已从 {file_name} 附加 Cookies"),
-        }
-    }
-    pub fn count(l: Language, count: usize) -> String {
-        match l {
-            Language::En => format!("{count} captured"),
-            Language::ZhCn => format!("已捕获 {count} 条"),
-        }
-    }
-    pub fn headers_tag(l: Language, count: usize) -> String {
-        match l {
-            Language::En => format!("{count} header(s)"),
-            Language::ZhCn => format!("{count} 个请求头"),
-        }
-    }
-    pub fn cookies_tag(l: Language, count: usize) -> String {
-        match l {
-            Language::En => format!("{count} cookie(s)"),
-            Language::ZhCn => format!("{count} 条 Cookies"),
-        }
-    }
 }
 
 pub mod downloads {
     use super::Language;
-
     tr! {
         page_title => ("Downloads", "下载"),
         page_subtitle => ("Track active transfers, pause or resume jobs, and inspect per-stream progress.", "跟踪当前传输任务、暂停或继续下载，并查看各流进度。"),
@@ -194,30 +162,13 @@ pub mod downloads {
         remove_from_list => ("Remove from List", "仅从列表移除"),
         delete_files => ("Delete Directory & Files", "删除目录与文件"),
     }
-
-    pub fn all_streams_done(l: Language, total: usize) -> String {
-        match l {
-            Language::En => format!("{total} / {total} streams downloaded"),
-            Language::ZhCn => format!("已下载 {total} / {total} 个流"),
-        }
-    }
-    pub fn stream_item_label(l: Language, ix: usize, total: usize, label: &str) -> String {
-        match l {
-            Language::En => format!("Stream {ix}/{total} \u{00b7} {label}"),
-            Language::ZhCn => format!("流 {ix}/{total} \u{00b7} {label}"),
-        }
-    }
-    pub fn streams_count(l: Language, count: usize) -> String {
-        match l {
-            Language::En => format!("Streams ({count})"),
-            Language::ZhCn => format!("流明细 ({count})"),
-        }
-    }
-    pub fn remove_dialog_title(l: Language, title: &str) -> String {
-        match l {
-            Language::En => format!("Remove \"{title}\"?"),
-            Language::ZhCn => format!("移除“{title}”？"),
-        }
+    tf! {
+        all_streams_done(total: usize) => ("{total} / {total} streams downloaded", "已下载 {total} / {total} 个流"),
+        stream_item_label(ix: usize, total: usize, label: &str) => ("Stream {ix}/{total} \u{00b7} {label}", "流 {ix}/{total} \u{00b7} {label}"),
+        streams_count(count: usize) => ("Streams ({count})", "流明细 ({count})"),
+        remove_dialog_title(title: &str) => ("Remove \"{title}\"?", "移除“{title}”？"),
+        removed_from_list(title: &str) => ("Removed '{title}' from list.", "已从列表移除“{title}”。"),
+        deleted_files(title: &str) => ("Deleted '{title}' and all related files.", "已删除“{title}”及相关文件。"),
     }
     pub fn remove_dialog_desc(
         l: Language,
@@ -246,23 +197,9 @@ pub mod downloads {
             }
         }
     }
-    pub fn removed_from_list(l: Language, title: &str) -> String {
-        match l {
-            Language::En => format!("Removed '{title}' from list."),
-            Language::ZhCn => format!("已从列表移除“{title}”。"),
-        }
-    }
-    pub fn deleted_files(l: Language, title: &str) -> String {
-        match l {
-            Language::En => format!("Deleted '{title}' and all related files."),
-            Language::ZhCn => format!("已删除“{title}”及相关文件。"),
-        }
-    }
 }
 
 pub mod license {
-    use super::Language;
-
     tr! {
         title => ("License & Keys", "许可证与密钥"),
         subtitle => ("Request Widevine and PlayReady decryption keys from playlists, init segments, or Base64 PSSH.", "从播放列表、初始化分片或 Base64 PSSH 获取 Widevine 和 PlayReady 解密密钥。"),
@@ -287,30 +224,14 @@ pub mod license {
         copy_pssh_a11y => ("Copy PSSH", "复制 PSSH"),
         copied_pssh => ("Copied PSSH to clipboard.", "已将 PSSH 复制到剪贴板。"),
     }
-
-    pub fn enable_a11y(l: Language, name: &str) -> String {
-        match l {
-            Language::En => format!("Enable {name}"),
-            Language::ZhCn => format!("启用 {name}"),
-        }
-    }
-    pub fn keys_count(l: Language, count: usize) -> String {
-        match l {
-            Language::En => format!("Decryption Keys ({count})"),
-            Language::ZhCn => format!("解密密钥 ({count})"),
-        }
-    }
-    pub fn pssh_count(l: Language, count: usize) -> String {
-        match l {
-            Language::En => format!("Raw PSSH Boxes ({count})"),
-            Language::ZhCn => format!("原始 PSSH ({count})"),
-        }
+    tf! {
+        enable_a11y(name: &str) => ("Enable {name}", "启用 {name}"),
+        keys_count(count: usize) => ("Decryption Keys ({count})", "解密密钥 ({count})"),
+        pssh_count(count: usize) => ("Raw PSSH Boxes ({count})", "原始 PSSH ({count})"),
     }
 }
 
 pub mod save {
-    use super::Language;
-
     tr! {
         page_title => ("Save Streams", "保存流"),
         page_subtitle => ("Load .m3u, .m3u8, or .mpd playlists, pick streams to download, and supply decryption keys when needed.", "加载 .m3u、.m3u8 或 .mpd 播放列表，选择要下载的流，并在需要时提供解密密钥。"),
@@ -362,68 +283,16 @@ pub mod save {
         warn_select_stream_first => ("Load a playlist and select at least one stream first.", "请先加载播放列表并至少选择一个流。"),
         warn_enter_required_keys => ("Enter all required decryption keys (KID:KEY) first, or use 'Download Encrypted'.", "请先输入所有必需的解密密钥（KID:KEY），或使用“下载加密流”。"),
     }
-
-    pub fn attached_headers(l: Language, count: usize) -> String {
-        match l {
-            Language::En => format!("{count} header(s) attached from Capture"),
-            Language::ZhCn => format!("已从捕获附加 {count} 个请求头"),
-        }
-    }
-    pub fn attached_browser_cookies(l: Language, count: usize) -> String {
-        match l {
-            Language::En => format!("{count} browser cookie(s) attached from Capture"),
-            Language::ZhCn => format!("已从捕获附加 {count} 条浏览器 Cookies"),
-        }
-    }
-    pub fn selected_count(l: Language, selected: usize, total: usize) -> String {
-        match l {
-            Language::En => format!("{selected} of {total} selected"),
-            Language::ZhCn => format!("已选 {selected} / {total}"),
-        }
-    }
-    pub fn required_kids(l: Language, count: usize) -> String {
-        match l {
-            Language::En => format!("Required Key IDs ({count})"),
-            Language::ZhCn => format!("所需 Key ID ({count})"),
-        }
-    }
-    pub fn decryption_keys(l: Language, count: usize) -> String {
-        match l {
-            Language::En => format!("Decryption Keys ({count})"),
-            Language::ZhCn => format!("解密密钥 ({count})"),
-        }
-    }
-    pub fn unsupported_encryption_alert(l: Language, name: &str) -> String {
-        match l {
-            Language::En => format!(
-                "Unsupported encryption ({name}). Use 'Download Encrypted' to save raw segments."
-            ),
-            Language::ZhCn => {
-                format!("不支持的加密方式（{name}）。请使用“下载加密流”保存原始分片。")
-            }
-        }
-    }
-    pub fn unsupported_encryption_toast(l: Language, name: &str) -> String {
-        match l {
-            Language::En => format!(
-                "Unsupported encryption ({name}) detected on selected streams. Use 'Download Encrypted' to save raw segments."
-            ),
-            Language::ZhCn => {
-                format!("所选流包含不支持的加密方式（{name}）。请使用“下载加密流”保存原始分片。")
-            }
-        }
-    }
-    pub fn probe_note(l: Language, errors: &str) -> String {
-        match l {
-            Language::En => format!("Note: {errors}"),
-            Language::ZhCn => format!("提示：{errors}"),
-        }
-    }
-    pub fn request_keys_in_license_a11y(l: Language, system: &str) -> String {
-        match l {
-            Language::En => format!("Request {system} keys in License page"),
-            Language::ZhCn => format!("在许可证页面获取 {system} 密钥"),
-        }
+    tf! {
+        attached_headers(count: usize) => ("{count} header(s) attached from Capture", "已从捕获附加 {count} 个请求头"),
+        attached_browser_cookies(count: usize) => ("{count} browser cookie(s) attached from Capture", "已从捕获附加 {count} 条浏览器 Cookies"),
+        selected_count(selected: usize, total: usize) => ("{selected} of {total} selected", "已选 {selected} / {total}"),
+        required_kids(count: usize) => ("Required Key IDs ({count})", "所需 Key ID ({count})"),
+        decryption_keys(count: usize) => ("Decryption Keys ({count})", "解密密钥 ({count})"),
+        unsupported_encryption_alert(name: &str) => ("Unsupported encryption ({name}). Use 'Download Encrypted' to save raw segments.", "不支持的加密方式（{name}）。请使用“下载加密流”保存原始分片。"),
+        unsupported_encryption_toast(name: &str) => ("Unsupported encryption ({name}) detected on selected streams. Use 'Download Encrypted' to save raw segments.", "所选流包含不支持的加密方式（{name}）。请使用“下载加密流”保存原始分片。"),
+        probe_note(errors: &str) => ("Note: {errors}", "提示：{errors}"),
+        request_keys_in_license_a11y(system: &str) => ("Request {system} keys in License page", "在许可证页面获取 {system} 密钥"),
     }
 }
 

@@ -6,10 +6,7 @@ use std::{
 use gpui_kit::{App, Global};
 use serde::{Deserialize, Serialize};
 
-use super::{
-    http::validate_proxy_url,
-    util::{atomic_write_json, non_empty_path},
-};
+use super::{atomic_write_json, http::validate_proxy_url, non_empty_path};
 use crate::i18n::Language;
 
 pub const MIN_THREADS: u8 = 1;

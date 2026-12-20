@@ -18,7 +18,7 @@ use gpui_kit::{
 use crate::{
     app::VsdApp,
     core::settings::{SettingsGlobal, load_settings},
-    ui::theme::apply_dracula_theme,
+    ui::apply_dracula_theme,
 };
 
 fn main() {

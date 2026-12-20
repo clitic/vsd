@@ -12,7 +12,7 @@ use vsd::{
     tokio::{fs, process::Command},
 };
 
-use super::stream::STREAM_TYPE_ORDER;
+use super::STREAM_TYPE_ORDER;
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub enum MuxPlan {

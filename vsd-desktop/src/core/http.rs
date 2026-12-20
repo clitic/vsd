@@ -9,7 +9,7 @@ use vsd::{
     },
 };
 
-use super::util::{non_empty_path, non_empty_str};
+use super::{non_empty_path, non_empty_str};
 
 pub fn parse_headers_lines(input: &str) -> Result<Vec<(String, String)>, String> {
     let mut headers = Vec::new();

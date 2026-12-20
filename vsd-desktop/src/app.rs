@@ -25,15 +25,15 @@ use crate::{
     about::AboutView,
     capture::{CaptureToSaveEvent, CaptureView},
     core::{
+        format_bytes,
         settings::{SettingsGlobal, active_language},
-        util::format_bytes,
     },
     downloads::{DownloadManager, DownloadManagerEvent, DownloadStatus, DownloadsView},
     i18n::{self, Language},
     license::LicenseView,
     save::{DownloadQueuedEvent, SaveToLicenseEvent, SaveView},
     settings::SettingsView,
-    ui::widgets::page_enter,
+    ui::page_enter,
 };
 
 /// Top-level workspace sections shown in the primary sidebar.

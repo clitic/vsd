@@ -8,10 +8,11 @@ use vsd::{
 
 use crate::core::{
     drm::{StreamEncryptionInfo, inspect_streams_encryption},
+    fmt_bandwidth_kbps, fmt_channels, fmt_frame_rate,
     http::build_http_client,
+    non_empty_str,
     settings::{MAX_RETRIES, MAX_THREADS, MIN_RETRIES, MIN_THREADS},
-    stream::{fmt_bandwidth_kbps, fmt_channels, fmt_frame_rate},
-    util::{non_empty_str, split_hms},
+    split_hms,
 };
 
 #[derive(Clone, Debug)]
@@ -43,51 +44,45 @@ pub(super) async fn parse_and_inspect_playlist(
         req.cookies_file.as_deref(),
         req.proxy.as_deref(),
     )?;
-
     let mut dl = PlaylistDownloader::new(&client)
         .retries(req.retries.clamp(MIN_RETRIES, MAX_RETRIES))
         .threads(req.threads.clamp(MIN_THREADS, MAX_THREADS));
-
-    if let Some(base_url) = non_empty_str(req.base_url.as_deref()) {
-        let parsed = base_url
-            .parse::<vsd::reqwest::Url>()
-            .map_err(|e| format!("Invalid base URL '{base_url}': {e}"))?;
-        dl = dl.base_url(parsed);
+    if let Some(base) = non_empty_str(req.base_url.as_deref()) {
+        dl = dl.base_url(
+            base.parse::<vsd::reqwest::Url>()
+                .map_err(|e| format!("Invalid base URL '{base}': {e}"))?,
+        );
     }
-    if let Some(query) = non_empty_str(req.query.as_deref()) {
-        dl = dl.query(query);
+    if let Some(q) = non_empty_str(req.query.as_deref()) {
+        dl = dl.query(q);
     }
     if let Some(clip) = non_empty_str(req.clip.as_deref()) {
         dl = dl.clip(clip).map_err(|e| e.to_string())?;
     }
-
-    let mp = dl
+    let master = dl
         .parse(req.input.trim(), false)
         .await
         .map_err(|e| format!("Failed to parse playlist: {e}"))?;
-
-    let encryption_infos = inspect_streams_encryption(dl.get_config(), &mp.streams).await;
+    let encryption_infos = inspect_streams_encryption(dl.get_config(), &master.streams).await;
     Ok(LoadedPlaylist {
-        master: mp,
+        master,
         encryption_infos,
     })
 }
 
-/// Selects default stream indices matching `vsd`'s `"b+s+allund"` rule:
-/// first video, first audio, first subtitles, and all undefined streams.
 pub(super) fn select_default_streams(streams: &[MediaPlaylist]) -> Vec<usize> {
-    let mut selected = Vec::new();
+    let mut out = Vec::new();
     for target in [MediaType::Video, MediaType::Audio, MediaType::Subtitles] {
         if let Some(ix) = streams.iter().position(|s| s.media_type == target) {
-            selected.push(ix);
+            out.push(ix);
         }
     }
     for (ix, s) in streams.iter().enumerate() {
-        if s.media_type == MediaType::Undefined && !selected.contains(&ix) {
-            selected.push(ix);
+        if s.media_type == MediaType::Undefined && !out.contains(&ix) {
+            out.push(ix);
         }
     }
-    selected
+    out
 }
 
 #[derive(Clone, Debug)]
@@ -106,45 +101,40 @@ pub(super) struct StreamSummary {
     pub live: bool,
 }
 
-pub(super) fn summarize_stream(index: usize, stream: &MediaPlaylist) -> StreamSummary {
-    let primary_label = match stream.media_type {
-        MediaType::Video => stream
+pub(super) fn summarize_stream(index: usize, s: &MediaPlaylist) -> StreamSummary {
+    let primary_label = match s.media_type {
+        MediaType::Video => s
             .resolution
             .map(|(w, h)| format!("{w}x{h}"))
             .unwrap_or_else(|| "Video".to_owned()),
         MediaType::Audio | MediaType::Subtitles => {
-            stream.language.clone().unwrap_or_else(|| "und".to_owned())
+            s.language.clone().unwrap_or_else(|| "und".to_owned())
         }
-        MediaType::Undefined => stream.uri.clone(),
+        MediaType::Undefined => s.uri.clone(),
     };
-
-    let bandwidth_label = fmt_bandwidth_kbps(stream.bandwidth).unwrap_or_else(|| "-".to_owned());
-    let codecs_label = non_empty_str(stream.codecs.as_deref())
-        .map(str::to_owned)
-        .unwrap_or_else(|| "-".to_owned());
-
-    let extra_label = match stream.media_type {
-        MediaType::Video => fmt_frame_rate(stream.frame_rate).unwrap_or_else(|| "-".to_owned()),
-        MediaType::Audio => fmt_channels(stream.channels).unwrap_or_else(|| "-".to_owned()),
-        MediaType::Subtitles => stream.extension().to_owned(),
-        MediaType::Undefined => "-".to_owned(),
-    };
-
-    let total_duration_secs: f32 = stream.segments.iter().map(|s| s.duration).sum();
+    let extra_label = match s.media_type {
+        MediaType::Video => fmt_frame_rate(s.frame_rate),
+        MediaType::Audio => fmt_channels(s.channels),
+        MediaType::Subtitles => Some(s.extension().to_owned()),
+        MediaType::Undefined => None,
+    }
+    .unwrap_or_else(|| "-".to_owned());
 
     StreamSummary {
         index,
-        row_id: SharedString::from(format!("stream-row-{index}-{}", stream.id)),
-        cb_id: SharedString::from(format!("stream-cb-{index}-{}", stream.id)),
-        body_id: SharedString::from(format!("stream-body-{index}-{}", stream.id)),
-        media_type: stream.media_type.clone(),
+        row_id: SharedString::from(format!("stream-row-{index}-{}", s.id)),
+        cb_id: SharedString::from(format!("stream-cb-{index}-{}", s.id)),
+        body_id: SharedString::from(format!("stream-body-{index}-{}", s.id)),
+        media_type: s.media_type.clone(),
         primary_label,
-        bandwidth_label,
-        codecs_label,
+        bandwidth_label: fmt_bandwidth_kbps(s.bandwidth).unwrap_or_else(|| "-".to_owned()),
+        codecs_label: non_empty_str(s.codecs.as_deref())
+            .map(str::to_owned)
+            .unwrap_or_else(|| "-".to_owned()),
         extra_label,
-        segment_count: stream.segments.len(),
-        total_duration_secs,
-        live: stream.live,
+        segment_count: s.segments.len(),
+        total_duration_secs: s.segments.iter().map(|seg| seg.duration).sum(),
+        live: s.live,
     }
 }
 
