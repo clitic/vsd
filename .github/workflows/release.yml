@@ -12,9 +12,7 @@ env:
   CARGO_TERM_COLOR: always
   ANDROID_NDK_VERSION: "r30"
   CARGO_ZIGBUILD_VERSION: "0.24.1"
-  PROTOC_VERSION: "37.0"
-  TERMUX_OPENSSL_VERSION: "3.6.5"
-  ZIG_VERSION: "0.17.1"
+  TERMUX_OPENSSL_VERSION: "4.1.1" # https://packages.termux.dev/apt/termux-main/pool/main/o/openssl/
 
 jobs:
   build-linux:
@@ -28,32 +26,31 @@ jobs:
           - x86_64-unknown-linux-musl
     steps:
       - uses: actions/checkout@v7
-      - name: Setup Protoc
+      - name: Setup dependencies
         run: |
-          curl -fsSL "https://github.com/protocolbuffers/protobuf/releases/download/v${{ env.PROTOC_VERSION }}/protoc-${{ env.PROTOC_VERSION }}-linux-x86_64.zip" -o protoc.zip
-          unzip -q protoc.zip -d "${{ runner.temp }}/protoc"
-          echo "${{ runner.temp }}/protoc/bin" >> $GITHUB_PATH
-          rm protoc.zip
-      - name: Setup Zig
-        run: |
-          curl -fsSL "https://ziglang.org/download/${{ env.ZIG_VERSION }}/zig-x86_64-linux-${{ env.ZIG_VERSION }}.tar.xz" -o zig.tar.xz
-          tar -xf zig.tar.xz -C "${{ runner.temp }}"
-          echo "${{ runner.temp }}/zig-x86_64-linux-${{ env.ZIG_VERSION }}" >> $GITHUB_PATH
-          rm zig.tar.xz
-      - name: Setup cargo-zigbuild
-        run: curl --proto '=https' --tlsv1.2 -LsSf https://github.com/rust-cross/cargo-zigbuild/releases/download/v${CARGO_ZIGBUILD_VERSION}/cargo-zigbuild-installer.sh | sh
+          sudo apt-get update
+          sudo apt-get install -y protobuf-compiler zig
+          curl --proto '=https' --tlsv1.2 -LsSf https://github.com/rust-cross/cargo-zigbuild/releases/download/v${CARGO_ZIGBUILD_VERSION}/cargo-zigbuild-installer.sh | sh
       - name: Add Rust target
         run: rustup target add ${{ matrix.target }}
-      - name: Build
+      - name: Build vsd
         run: cargo zigbuild -p vsd --release --target ${{ matrix.target }}
-      - name: Package
+      - name: Build vsd-desktop
+        run: cargo zigbuild -p vsd-desktop --release --target ${{ matrix.target }}
+      - name: Package vsd
         run: |
           cd target/${{ matrix.target }}/release
           tar -cJf ../../../vsd-${{ inputs.version }}-${{ matrix.target }}.tar.xz ./vsd
+      - name: Package vsd-desktop
+        run: |
+          cd target/${{ matrix.target }}/release
+          tar -cJf ../../../vsd-desktop-${{ inputs.version }}-${{ matrix.target }}.tar.xz ./vsd-desktop
       - uses: actions/upload-artifact@v7
         with:
           name: vsd-${{ inputs.version }}-${{ matrix.target }}
-          path: vsd-${{ inputs.version }}-${{ matrix.target }}.tar.xz
+          path: |
+            vsd-${{ inputs.version }}-${{ matrix.target }}.tar.xz
+            vsd-desktop${{ inputs.version }}-${{ matrix.target }}.tar.xz
           if-no-files-found: error
 
   build-windows:
@@ -67,25 +64,30 @@ jobs:
           - x86_64-pc-windows-msvc
     steps:
       - uses: actions/checkout@v7
-      - name: Setup Protoc
-        run: |
-          curl.exe -fsSL "https://github.com/protocolbuffers/protobuf/releases/download/v${{ env.PROTOC_VERSION }}/protoc-${{ env.PROTOC_VERSION }}-win64.zip" -o protoc.zip
-          Expand-Archive -Path protoc.zip -DestinationPath "${{ runner.temp }}\protoc"
-          echo "${{ runner.temp }}\protoc\bin" >> $env:GITHUB_PATH
-          Remove-Item protoc.zip
+      - name: Setup dependencies
+        run: choco install protoc
       - name: Add Rust target
         run: rustup target add ${{ matrix.target }}
-      - name: Build
+      - name: Build vsd
         run: cargo build -p vsd --release --target ${{ matrix.target }} --no-default-features --features "license,native-tls"
-      - name: Package
+      - name: Build vsd-desktop
+        run: cargo build -p vsd-desktop --release --target ${{ matrix.target }}
+      - name: Package vsd
         shell: bash
         run: |
           cd target/${{ matrix.target }}/release
           7z a ../../../vsd-${{ inputs.version }}-${{ matrix.target }}.zip ./vsd.exe
+      - name: Package vsd-desktop
+        shell: bash
+        run: |
+          cd target/${{ matrix.target }}/release
+          7z a ../../../vsd-${{ inputs.version }}-${{ matrix.target }}.zip ./vsd-desktop.exe
       - uses: actions/upload-artifact@v7
         with:
           name: vsd-${{ inputs.version }}-${{ matrix.target }}
-          path: vsd-${{ inputs.version }}-${{ matrix.target }}.zip
+          path: |
+            vsd-${{ inputs.version }}-${{ matrix.target }}.zip
+            vsd-desktop-${{ inputs.version }}-${{ matrix.target }}.zip
           if-no-files-found: error
 
   build-macos:
@@ -93,24 +95,28 @@ jobs:
     runs-on: macos-latest
     steps:
       - uses: actions/checkout@v7
-      - name: Setup Protoc
-        run: |
-          curl -fsSL "https://github.com/protocolbuffers/protobuf/releases/download/v${{ env.PROTOC_VERSION }}/protoc-${{ env.PROTOC_VERSION }}-osx-x86_64.zip" -o protoc.zip
-          unzip -q protoc.zip -d "${{ runner.temp }}/protoc"
-          echo "${{ runner.temp }}/protoc/bin" >> $GITHUB_PATH
-          rm protoc.zip
+      - name: Setup dependencies
+        run: brew install protobuf
       - name: Add Rust target
         run: rustup target add aarch64-apple-darwin
-      - name: Build
+      - name: Build vsd
         run: cargo build -p vsd --release --target aarch64-apple-darwin --no-default-features --features "license,native-tls"
-      - name: Package
+      - name: Build vsd-desktop
+        run: cargo build -p vsd-desktop --release --target aarch64-apple-darwin
+      - name: Package vsd
         run: |
           cd target/aarch64-apple-darwin/release
           tar -cJf ../../../vsd-${{ inputs.version }}-aarch64-apple-darwin.tar.xz ./vsd
+      - name: Package vsd-desktop
+        run: |
+          cd target/aarch64-apple-darwin/release
+          tar -cJf ../../../vsd-desktop-${{ inputs.version }}-aarch64-apple-darwin.tar.xz ./vsd-desktop
       - uses: actions/upload-artifact@v7
         with:
           name: vsd-${{ inputs.version }}-aarch64-apple-darwin
-          path: vsd-${{ inputs.version }}-aarch64-apple-darwin.tar.xz
+          path: |
+            vsd-${{ inputs.version }}-aarch64-apple-darwin.tar.xz
+            vsd-desktop-${{ inputs.version }}-aarch64-apple-darwin.tar.xz
           if-no-files-found: error
 
   build-android:
@@ -118,27 +124,23 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
-      - name: Setup Protoc
+      - name: Setup dependencies
         run: |
-          curl -fsSL "https://github.com/protocolbuffers/protobuf/releases/download/v${{ env.PROTOC_VERSION }}/protoc-${{ env.PROTOC_VERSION }}-linux-x86_64.zip" -o protoc.zip
-          unzip -q protoc.zip -d "${{ runner.temp }}/protoc"
-          echo "${{ runner.temp }}/protoc/bin" >> $GITHUB_PATH
-          rm protoc.zip
-      - name: Setup Android NDK
-        run: |
+          sudo apt-get update
+          sudo apt-get install -y protobuf-compiler
+          # Android NDK
           curl -fsSL "https://dl.google.com/android/repository/android-ndk-${ANDROID_NDK_VERSION}-linux.zip" -o ndk.zip
           unzip -q ndk.zip -d "${{ runner.temp }}"
           rm ndk.zip
           echo "${{ runner.temp }}/android-ndk-${{ env.ANDROID_NDK_VERSION }}/toolchains/llvm/prebuilt/linux-x86_64/bin" >> $GITHUB_PATH
-      - name: Setup Termux OpenSSL
-        run: |
+          # Termux OpenSSL
           curl -fsSL "https://packages.termux.dev/apt/termux-main/pool/main/o/openssl/openssl_1%3A${TERMUX_OPENSSL_VERSION}_aarch64.deb" -o openssl.deb
           mkdir -p "${{ runner.temp }}/openssl-android"
           dpkg-deb -x openssl.deb "${{ runner.temp }}/openssl-android"
           rm openssl.deb
       - name: Add Rust target
         run: rustup target add aarch64-linux-android
-      - name: Build
+      - name: Build vsd
         env:
           OPENSSL_BASE: ${{ runner.temp }}/openssl-android/data/data/com.termux/files/usr
         run: |
@@ -150,11 +152,10 @@ jobs:
             OPENSSL_LIB_DIR="${OPENSSL_BASE}/lib" \
             cargo build -p vsd --release --target aarch64-linux-android \
               --no-default-features --features "license,native-tls"
-      - name: Package
+      - name: Package vsd
         run: |
           cd target/aarch64-linux-android/release
           tar -cJf ../../../vsd-${{ inputs.version }}-aarch64-linux-android.tar.xz ./vsd
-
       - uses: actions/upload-artifact@v7
         with:
           name: vsd-${{ inputs.version }}-aarch64-linux-android
