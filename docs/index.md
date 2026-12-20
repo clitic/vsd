@@ -7,8 +7,8 @@ icon: lucide/house
 **V**ideo **S**tream **D**ownloader is a command-line utility and Rust library for downloading video streams from [DASH](https://en.wikipedia.org/wiki/Dynamic_Adaptive_Streaming_over_HTTP) `.mpd` manifests and [HLS](https://en.wikipedia.org/wiki/HTTP_Live_Streaming) `.m3u8` playlists. It handles multi-threaded segment fetching, DRM decryption, subtitle extraction, and ffmpeg-based muxing.
 
 <div align="center">
-  <img src="https://raw.githubusercontent.com/clitic/vsd/refs/heads/main/docs/assets/vsd-desktop.gif" width="400px">
-  <img src="https://raw.githubusercontent.com/clitic/vsd/refs/heads/main/docs/assets/showcase.gif" width="530px">
+  <img src="https://raw.githubusercontent.com/clitic/vsd/refs/heads/main/docs/assets/vsd-desktop.gif" width="300px">
+  <img src="https://raw.githubusercontent.com/clitic/vsd/refs/heads/main/docs/assets/showcase.gif" width="398px">
 </div>
 
 ## Features
