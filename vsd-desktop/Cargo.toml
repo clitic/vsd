@@ -8,7 +8,7 @@ keywords = ["m3u8", "mpd", "hls", "dash", "gui"]
 license = "MIT OR Apache-2.0"
 name = "vsd-desktop"
 repository = "https://github.com/clitic/vsd/tree/main/vsd-desktop"
-version = "0.6.0"
+version = "0.1.0"
 
 [dependencies]
 base64 = "0.23"

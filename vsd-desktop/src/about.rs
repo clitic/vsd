@@ -1,12 +1,11 @@
 use gpui_kit::{
-    AnyElement, App, Context, InteractiveElement as _, IntoElement, ParentElement, Render,
-    SharedString, Styled, Window,
+    AnyElement, App, Context, InteractiveElement as _, IntoElement, MouseButton, ParentElement,
+    Render, SharedString, StatefulInteractiveElement as _, Styled, Window,
     assets::IconName as LucideIcon,
     component::{
         ActiveTheme as _, Icon, Sizable as _, StyledExt as _,
         group_box::{GroupBox, GroupBoxVariants as _},
         h_flex,
-        link::Link,
         scroll::ScrollableElement as _,
         tag::Tag,
         v_flex,
@@ -51,6 +50,32 @@ impl AboutView {
             .into_any_element()
     }
 
+    fn external_link(
+        id: &'static str,
+        label: impl Into<SharedString>,
+        href: impl Into<SharedString>,
+        cx: &App,
+    ) -> AnyElement {
+        let href: SharedString = href.into();
+        let link_color = cx.theme().link;
+        let link_active = cx.theme().link_active;
+        div()
+            .id(id)
+            .text_sm()
+            .text_color(cx.theme().muted_foreground)
+            .cursor_pointer()
+            .hover(move |s| s.text_color(link_color))
+            .active(move |s| s.text_color(link_active))
+            .on_mouse_down(MouseButton::Left, |_, _, cx| {
+                cx.stop_propagation();
+            })
+            .on_click(move |_, _, cx| {
+                cx.open_url(&href);
+            })
+            .child(label.into())
+            .into_any_element()
+    }
+
     fn link_row(
         id: &'static str,
         icon: LucideIcon,
@@ -58,18 +83,7 @@ impl AboutView {
         url: &'static str,
         cx: &App,
     ) -> AnyElement {
-        let link = Link::new(id)
-            .href(url)
-            .child(
-                h_flex()
-                    .items_center()
-                    .gap_1p5()
-                    .child(url)
-                    .child(Icon::new(LucideIcon::ExternalLink).xsmall()),
-            )
-            .into_any_element();
-
-        Self::info_row(icon, label, link, cx)
+        Self::info_row(icon, label, Self::external_link(id, url, url, cx), cx)
     }
 
     fn grouped_card(rows: Vec<AnyElement>, cx: &App) -> AnyElement {
@@ -119,11 +133,7 @@ impl Render for AboutView {
                             .text_color(cx.theme().foreground)
                             .child("Video Stream Downloader"),
                     )
-                    .child(
-                        Tag::secondary()
-                            .small()
-                            .child(format!("v{}", env!("CARGO_PKG_VERSION"))),
-                    ),
+                    .child(Tag::secondary().small().child(format!("v{}", vsd::VERSION))),
             )
             .child(
                 div()
@@ -141,28 +151,59 @@ impl Render for AboutView {
                 .into_any_element()
         };
 
+        let authors = env!("CARGO_PKG_AUTHORS");
+        let author_value = if let Some((name, rest)) = authors.split_once('<')
+            && let Some((email, tail)) = rest.split_once('>')
+        {
+            let name = name.trim();
+            let email = email.trim();
+            h_flex()
+                .items_center()
+                .text_sm()
+                .text_color(cx.theme().muted_foreground)
+                .child(Self::external_link(
+                    "about-link-author-profile",
+                    name.to_owned(),
+                    format!("https://github.com/{name}"),
+                    cx,
+                ))
+                .child(" <")
+                .child(Self::external_link(
+                    "about-link-author-email",
+                    email.to_owned(),
+                    format!("mailto:{email}"),
+                    cx,
+                ))
+                .child(format!(">{tail}"))
+                .into_any_element()
+        } else {
+            muted_value(authors.into())
+        };
+
+        let license_value = h_flex()
+            .items_center()
+            .text_sm()
+            .text_color(cx.theme().muted_foreground)
+            .child(Self::external_link(
+                "about-link-license-mit",
+                "MIT",
+                "https://opensource.org/licenses/MIT",
+                cx,
+            ))
+            .child(" OR ")
+            .child(Self::external_link(
+                "about-link-license-apache",
+                "Apache-2.0",
+                "https://www.apache.org/licenses/LICENSE-2.0",
+                cx,
+            ))
+            .into_any_element();
+
         let about_card = Self::grouped_card(
             vec![
                 overview_header,
-                Self::info_row(
-                    LucideIcon::User,
-                    "Author",
-                    muted_value(env!("CARGO_PKG_AUTHORS").into()),
-                    cx,
-                ),
-                Self::info_row(
-                    LucideIcon::Scale,
-                    "License",
-                    muted_value(env!("CARGO_PKG_LICENSE").into()),
-                    cx,
-                ),
-                Self::link_row(
-                    "about-link-repo",
-                    LucideIcon::Github,
-                    "Source Repository",
-                    "https://github.com/clitic/vsd",
-                    cx,
-                ),
+                Self::info_row(LucideIcon::User, "Author", author_value, cx),
+                Self::info_row(LucideIcon::Scale, "License", license_value, cx),
                 Self::link_row(
                     "about-link-docs",
                     LucideIcon::BookOpen,
@@ -175,6 +216,13 @@ impl Render for AboutView {
                     LucideIcon::Tag,
                     "Releases",
                     "https://github.com/clitic/vsd/releases",
+                    cx,
+                ),
+                Self::link_row(
+                    "about-link-repo",
+                    LucideIcon::Github,
+                    "Source Repository",
+                    "https://github.com/clitic/vsd",
                     cx,
                 ),
                 Self::link_row(
