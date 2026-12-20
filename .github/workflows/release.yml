@@ -15,7 +15,69 @@ env:
   TERMUX_OPENSSL_VERSION: "4.1.1" # https://packages.termux.dev/apt/termux-main/pool/main/o/openssl/
 
 jobs:
-  build-linux:
+  build-linux-gnu-arm64:
+    name: aarch64-unknown-linux-gnu
+    runs-on: ubuntu-26.04-arm
+    steps:
+      - uses: actions/checkout@v7
+      - name: Setup dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libfontconfig1-dev libxcb1-dev libxkbcommon-dev libxkbcommon-x11-dev protobuf-compiler
+      - name: Add build target
+        run: rustup target add aarch64-unknown-linux-gnu
+      - name: Build vsd
+        run: cargo build -p vsd --release --target aarch64-unknown-linux-gnu
+      - name: Build vsd-desktop
+        run: cargo build -p vsd-desktop --release --target aarch64-unknown-linux-gnu
+      - name: Package vsd
+        run: |
+          cd target/aarch64-unknown-linux-gnu/release
+          tar -cJf ../../../vsd-${{ inputs.version }}-aarch64-unknown-linux-gnu.tar.xz ./vsd
+      - name: Package vsd-desktop
+        run: |
+          cd target/aarch64-unknown-linux-gnu/release
+          tar -cJf ../../../vsd-desktop-${{ inputs.version }}-aarch64-unknown-linux-gnu.tar.xz ./vsd-desktop
+      - uses: actions/upload-artifact@v7
+        with:
+          name: vsd-${{ inputs.version }}-aarch64-unknown-linux-gnu
+          path: |
+            vsd-${{ inputs.version }}-aarch64-unknown-linux-gnu.tar.xz
+            vsd-desktop-${{ inputs.version }}-aarch64-unknown-linux-gnu.tar.xz
+          if-no-files-found: error
+
+  build-linux-gnu-x86_64:
+    name: x86_64-unknown-linux-gnu
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - name: Setup dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libfontconfig1-dev libxcb1-dev libxkbcommon-dev libxkbcommon-x11-dev protobuf-compiler
+      - name: Add build target
+        run: rustup target add x86_64-unknown-linux-gnu
+      - name: Build vsd
+        run: cargo build -p vsd --release --target x86_64-unknown-linux-gnu
+      - name: Build vsd-desktop
+        run: cargo build -p vsd-desktop --release --target x86_64-unknown-linux-gnu
+      - name: Package vsd
+        run: |
+          cd target/x86_64-unknown-linux-gnu/release
+          tar -cJf ../../../vsd-${{ inputs.version }}-x86_64-unknown-linux-gnu.tar.xz ./vsd
+      - name: Package vsd-desktop
+        run: |
+          cd target/x86_64-unknown-linux-gnu/release
+          tar -cJf ../../../vsd-desktop-${{ inputs.version }}-x86_64-unknown-linux-gnu.tar.xz ./vsd-desktop
+      - uses: actions/upload-artifact@v7
+        with:
+          name: vsd-${{ inputs.version }}-x86_64-unknown-linux-gnu
+          path: |
+            vsd-${{ inputs.version }}-x86_64-unknown-linux-gnu.tar.xz
+            vsd-desktop-${{ inputs.version }}-x86_64-unknown-linux-gnu.tar.xz
+          if-no-files-found: error
+
+  build-linux-musl:
     name: ${{ matrix.target }}
     runs-on: ubuntu-latest
     strategy:
@@ -31,26 +93,18 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y protobuf-compiler zig
           curl --proto '=https' --tlsv1.2 -LsSf https://github.com/rust-cross/cargo-zigbuild/releases/download/v${CARGO_ZIGBUILD_VERSION}/cargo-zigbuild-installer.sh | sh
-      - name: Add Rust target
+      - name: Add build target
         run: rustup target add ${{ matrix.target }}
       - name: Build vsd
         run: cargo zigbuild -p vsd --release --target ${{ matrix.target }}
-      - name: Build vsd-desktop
-        run: cargo zigbuild -p vsd-desktop --release --target ${{ matrix.target }}
       - name: Package vsd
         run: |
           cd target/${{ matrix.target }}/release
           tar -cJf ../../../vsd-${{ inputs.version }}-${{ matrix.target }}.tar.xz ./vsd
-      - name: Package vsd-desktop
-        run: |
-          cd target/${{ matrix.target }}/release
-          tar -cJf ../../../vsd-desktop-${{ inputs.version }}-${{ matrix.target }}.tar.xz ./vsd-desktop
       - uses: actions/upload-artifact@v7
         with:
           name: vsd-${{ inputs.version }}-${{ matrix.target }}
-          path: |
-            vsd-${{ inputs.version }}-${{ matrix.target }}.tar.xz
-            vsd-desktop${{ inputs.version }}-${{ matrix.target }}.tar.xz
+          path: vsd-${{ inputs.version }}-${{ matrix.target }}.tar.xz
           if-no-files-found: error
 
   build-windows:
@@ -66,7 +120,7 @@ jobs:
       - uses: actions/checkout@v7
       - name: Setup dependencies
         run: choco install protoc
-      - name: Add Rust target
+      - name: Add build target
         run: rustup target add ${{ matrix.target }}
       - name: Build vsd
         run: cargo build -p vsd --release --target ${{ matrix.target }} --no-default-features --features "license,native-tls"
@@ -81,7 +135,7 @@ jobs:
         shell: bash
         run: |
           cd target/${{ matrix.target }}/release
-          7z a ../../../vsd-${{ inputs.version }}-${{ matrix.target }}.zip ./vsd-desktop.exe
+          7z a ../../../vsd-desktop-${{ inputs.version }}-${{ matrix.target }}.zip ./vsd-desktop.exe
       - uses: actions/upload-artifact@v7
         with:
           name: vsd-${{ inputs.version }}-${{ matrix.target }}
@@ -97,7 +151,7 @@ jobs:
       - uses: actions/checkout@v7
       - name: Setup dependencies
         run: brew install protobuf
-      - name: Add Rust target
+      - name: Add build target
         run: rustup target add aarch64-apple-darwin
       - name: Build vsd
         run: cargo build -p vsd --release --target aarch64-apple-darwin --no-default-features --features "license,native-tls"
@@ -138,7 +192,7 @@ jobs:
           mkdir -p "${{ runner.temp }}/openssl-android"
           dpkg-deb -x openssl.deb "${{ runner.temp }}/openssl-android"
           rm openssl.deb
-      - name: Add Rust target
+      - name: Add build target
         run: rustup target add aarch64-linux-android
       - name: Build vsd
         env:
@@ -164,7 +218,7 @@ jobs:
 
   release:
     name: Create Release
-    needs: [build-linux, build-windows, build-macos, build-android]
+    needs: [build-linux-musl, build-linux-gnu-arm64, build-linux-gnu-x86_64, build-windows, build-macos, build-android]
     runs-on: ubuntu-latest
     permissions:
       contents: write
