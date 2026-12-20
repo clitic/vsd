@@ -52,7 +52,7 @@ use crate::core::{
         format_download_target, validate_custom_output_filename,
     },
     non_empty_string, opt_path_string,
-    playlist::{
+    save::{
         LoadedPlaylist, ParsePlaylistRequest, StreamSummary, format_duration_hms,
         parse_and_inspect_playlist, select_default_streams, summarize_stream,
     },

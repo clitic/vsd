@@ -4,7 +4,7 @@ pub mod drm;
 pub mod http;
 pub mod license;
 pub mod muxer;
-pub mod playlist;
+pub mod save;
 pub mod settings;
 
 use std::{
