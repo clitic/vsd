@@ -18,7 +18,10 @@ use gpui_kit::{
 };
 
 use super::{AppSettings, SettingsGlobal, SettingsView, update_and_save_settings};
-use crate::widgets::pick_path;
+use crate::{
+    i18n::{self, lang},
+    widgets::pick_path,
+};
 
 impl SettingsView {
     pub(super) fn optional_text_input<S>(
@@ -242,13 +245,8 @@ pub(super) fn open_directory(path: PathBuf, window: &mut Window, cx: &mut App) {
     if path.is_dir() {
         cx.open_with_system(&path);
     } else {
-        window.push_notification(
-            Notification::warning(format!(
-                "Directory '{}' does not exist yet.",
-                path.display()
-            )),
-            cx,
-        );
+        let msg = i18n::dir_not_found(lang(cx), &path.display().to_string());
+        window.push_notification(Notification::warning(msg), cx);
     }
 }
 
@@ -290,40 +288,38 @@ pub(super) fn render_setting_control(
         .into_any_element()
 }
 
+pub(super) struct BrowseSpec {
+    pub id: &'static str,
+    pub title: &'static str,
+    pub pick_directories: bool,
+}
+
 pub(super) fn render_browse_control(
-    id: &'static str,
+    spec: BrowseSpec,
     input: &Entity<InputState>,
-    browse_title: &'static str,
-    pick_directories: bool,
     on_pick: fn(&mut AppSettings, PathBuf),
     suffix: Option<AnyElement>,
+    cx: &App,
 ) -> AnyElement {
-    render_browse_control_with_after(
-        id,
-        input,
-        browse_title,
-        pick_directories,
-        on_pick,
-        suffix,
-        None::<fn(&mut App)>,
-    )
+    render_browse_control_with_after(spec, input, on_pick, suffix, None::<fn(&mut App)>, cx)
 }
 
 pub(super) fn render_browse_control_with_after(
-    id: &'static str,
+    spec: BrowseSpec,
     input: &Entity<InputState>,
-    browse_title: &'static str,
-    pick_directories: bool,
     on_pick: fn(&mut AppSettings, PathBuf),
     suffix: Option<AnyElement>,
     after_pick: Option<impl Fn(&mut App) + Clone + 'static>,
+    cx: &App,
 ) -> AnyElement {
+    let browse_title = spec.title;
+    let pick_directories = spec.pick_directories;
     let input_for_click = input.clone();
-    let browse_btn = Button::new(SharedString::from(format!("browse-{id}")))
+    let browse_btn = Button::new(SharedString::from(format!("browse-{}", spec.id)))
         .w_full()
         .outline()
         .small()
-        .label("Browse")
+        .label(i18n::browse(lang(cx)))
         .on_click(move |_, window, cx| {
             let input_inner = input_for_click.clone();
             let after_inner = after_pick.clone();

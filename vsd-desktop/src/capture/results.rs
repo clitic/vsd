@@ -19,18 +19,17 @@ use gpui_kit::{
 use super::CaptureView;
 use crate::{
     app::CaptureToSaveEvent,
+    i18n::{self, lang},
     motion::card_enter,
     widgets::{bordered_list, card_title},
 };
 
 impl CaptureView {
     pub(super) fn render_results(&self, cx: &mut Context<Self>) -> AnyElement {
+        let l = lang(cx);
         let cookies_file_fwd = self.cookies.valid_path();
         let total_count = self.captured_requests.len();
-        let count_label = match total_count {
-            1 => "1 captured".to_owned(),
-            n => format!("{n} captured"),
-        };
+        let count_label = i18n::capture_count(l, total_count);
 
         let header = h_flex()
             .w_full()
@@ -38,7 +37,7 @@ impl CaptureView {
             .justify_between()
             .gap_3()
             .flex_wrap()
-            .child(card_title("Captured Playlist Links", cx))
+            .child(card_title(i18n::capture_results_title(l), cx))
             .child(
                 h_flex()
                     .items_center()
@@ -54,7 +53,7 @@ impl CaptureView {
                             .ghost()
                             .small()
                             .icon(Icon::new(LucideIcon::Trash))
-                            .label("Clear All")
+                            .label(i18n::clear_all(l))
                             .disabled(self.captured_requests.is_empty())
                             .on_click(cx.listener(|this, _, _, cx| {
                                 this.captured_requests.clear();
@@ -124,16 +123,20 @@ impl CaptureView {
                                     .child(
                                         Tag::secondary()
                                             .small()
-                                            .child(format!("{} header(s)", req.headers.len())),
+                                            .child(i18n::capture_headers_tag(l, req.headers.len())),
                                     )
                                     .when(req.post_data.is_some(), |el| {
-                                        el.child(Tag::secondary().small().child("POST Body"))
-                                    })
-                                    .when(req.cookie_count > 0, |el| {
                                         el.child(
                                             Tag::secondary()
                                                 .small()
-                                                .child(format!("{} cookie(s)", req.cookie_count)),
+                                                .child(i18n::capture_post_body(l)),
+                                        )
+                                    })
+                                    .when(req.cookie_count > 0, |el| {
+                                        el.child(
+                                            Tag::secondary().small().child(
+                                                i18n::capture_cookies_tag(l, req.cookie_count),
+                                            ),
                                         )
                                     }),
                             ),
@@ -148,7 +151,7 @@ impl CaptureView {
                                     .ghost()
                                     .small()
                                     .icon(Icon::new(LucideIcon::Download))
-                                    .accessibility_label("Send playlist to Save Stream")
+                                    .accessibility_label(i18n::capture_send_to_save_a11y(l))
                                     .on_click(cx.listener(move |this, _, _, cx| {
                                         this.stop_capture(cx);
                                         cx.emit(CaptureToSaveEvent {
@@ -168,15 +171,15 @@ impl CaptureView {
                                     .ghost()
                                     .small()
                                     .icon(Icon::new(LucideIcon::Copy))
-                                    .accessibility_label("Copy request as cURL command")
+                                    .accessibility_label(i18n::capture_copy_curl_a11y(l))
                                     .on_click(move |_, window, cx| {
                                         cx.write_to_clipboard(ClipboardItem::new_string(
                                             curl_copy.clone(),
                                         ));
                                         window.push_notification(
-                                            Notification::success(
-                                                "Copied request as cURL command.",
-                                            ),
+                                            Notification::success(i18n::capture_copied_curl(lang(
+                                                cx,
+                                            ))),
                                             cx,
                                         );
                                     }),
@@ -190,17 +193,12 @@ impl CaptureView {
             GroupBox::new()
                 .fill()
                 .child(
-                    v_flex()
-                        .w_full()
-                        .min_w_0()
-                        .gap_3()
-                        .child(header)
-                        .child(
-                            div()
-                                .text_xs()
-                                .text_color(cx.theme().muted_foreground)
-                                .child("No playlist requests captured yet. Start Capture and play the video in Chromium."),
-                        ),
+                    v_flex().w_full().min_w_0().gap_3().child(header).child(
+                        div()
+                            .text_xs()
+                            .text_color(cx.theme().muted_foreground)
+                            .child(i18n::capture_empty(l)),
+                    ),
                 )
                 .into_any_element()
         } else {

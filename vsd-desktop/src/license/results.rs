@@ -18,6 +18,7 @@ use gpui_kit::{
 use super::LicenseView;
 use crate::{
     drm::format_key_pairs,
+    i18n::{self, lang},
     motion::card_enter,
     widgets::{bordered_list, card_title, field_label},
 };
@@ -27,6 +28,7 @@ impl LicenseView {
         let Some(resp) = &self.last_response else {
             return div().into_any_element();
         };
+        let l = lang(cx);
 
         let all_keys_text =
             format_key_pairs(resp.keys.iter().map(|e| (e.kid.as_str(), e.key.as_str())));
@@ -38,7 +40,7 @@ impl LicenseView {
             .map(|(ix, k)| {
                 render_response_entry_row(
                     ix,
-                    k.system.label(),
+                    k.system.label(l),
                     format!("{}:{}", k.kid, k.key),
                     true,
                     cx,
@@ -51,7 +53,7 @@ impl LicenseView {
             .iter()
             .enumerate()
             .map(|(ix, (sys, b64))| {
-                render_response_entry_row(ix, sys.label(), b64.clone(), false, cx)
+                render_response_entry_row(ix, sys.label(l), b64.clone(), false, cx)
             })
             .collect();
 
@@ -70,7 +72,7 @@ impl LicenseView {
                         .justify_between()
                         .gap_3()
                         .flex_wrap()
-                        .child(card_title("License Response", cx))
+                        .child(card_title(i18n::license_response_title(l), cx))
                         .when(!key_rows.is_empty(), |el| {
                             el.child(
                                 div().flex_shrink_0().child(
@@ -78,15 +80,15 @@ impl LicenseView {
                                         .primary()
                                         .small()
                                         .icon(Icon::new(LucideIcon::Copy))
-                                        .label("Copy All")
+                                        .label(i18n::copy_all(l))
                                         .on_click(move |_, window, cx| {
                                             cx.write_to_clipboard(ClipboardItem::new_string(
                                                 copy_all.clone(),
                                             ));
                                             window.push_notification(
-                                                Notification::success(
-                                                    "Copied all KID:KEY pairs to clipboard.",
-                                                ),
+                                                Notification::success(i18n::license_copied_all(
+                                                    lang(cx),
+                                                )),
                                                 cx,
                                             );
                                         }),
@@ -102,7 +104,7 @@ impl LicenseView {
                                 div()
                                     .text_xs()
                                     .text_color(cx.theme().muted_foreground)
-                                    .child("No content decryption keys were returned."),
+                                    .child(i18n::license_no_keys(l)),
                             )
                             .when(!resp.warnings.is_empty(), |el| {
                                 el.child(
@@ -118,7 +120,7 @@ impl LicenseView {
                             .w_full()
                             .min_w_0()
                             .gap_1p5()
-                            .child(field_label(format!("Decryption Keys ({key_count})"), cx))
+                            .child(field_label(i18n::license_keys_count(l, key_count), cx))
                             .child(bordered_list(key_rows, cx)),
                     )
                 })
@@ -129,7 +131,7 @@ impl LicenseView {
                             .w_full()
                             .min_w_0()
                             .gap_1p5()
-                            .child(field_label(format!("Raw PSSH Boxes ({pssh_count})"), cx))
+                            .child(field_label(i18n::license_pssh_count(l, pssh_count), cx))
                             .child(bordered_list(pssh_rows, cx)),
                     )
                 }),
@@ -147,14 +149,19 @@ fn render_response_entry_row(
     is_key: bool,
     cx: &App,
 ) -> AnyElement {
+    let l = lang(cx);
     let (id_prefix, copy_label, copy_toast) = if is_key {
         (
             "copy-key",
-            "Copy KID:KEY",
-            "Copied KID:KEY pair to clipboard.",
+            i18n::license_copy_key_a11y(l),
+            i18n::license_copied_key(l),
         )
     } else {
-        ("copy-pssh", "Copy PSSH", "Copied PSSH to clipboard.")
+        (
+            "copy-pssh",
+            i18n::license_copy_pssh_a11y(l),
+            i18n::license_copied_pssh(l),
+        )
     };
     let copy_value = value.clone();
     let text_el = div()

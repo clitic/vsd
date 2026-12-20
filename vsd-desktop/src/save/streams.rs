@@ -22,19 +22,11 @@ use super::{
 };
 use crate::{
     drm::StreamEncryptionInfo,
+    i18n::{self, lang},
     motion::card_enter,
     util::STREAM_TYPE_ORDER,
     widgets::{bordered_list, card_title, field_label},
 };
-
-fn media_group_label(media_type: &MediaType) -> &'static str {
-    match media_type {
-        MediaType::Video => "Video",
-        MediaType::Audio => "Audio",
-        MediaType::Subtitles => "Subtitles",
-        MediaType::Undefined => "Other",
-    }
-}
 
 fn col_slot(width: Option<f32>) -> Div {
     if let Some(w) = width {
@@ -56,6 +48,7 @@ impl SaveView {
             return div().into_any_element();
         };
 
+        let l = lang(cx);
         let selected_count = self.selected_indices.len();
         let total_count = loaded.master.streams.len();
         let is_default_selection = self.selected_indices == self.default_selected_indices;
@@ -66,7 +59,7 @@ impl SaveView {
             .justify_between()
             .gap_3()
             .flex_wrap()
-            .child(card_title("Available Streams", cx))
+            .child(card_title(i18n::save_available_streams(l), cx))
             .child(
                 h_flex()
                     .items_center()
@@ -75,7 +68,7 @@ impl SaveView {
                         div()
                             .text_xs()
                             .text_color(cx.theme().muted_foreground)
-                            .child(format!("{selected_count} of {total_count} selected")),
+                            .child(i18n::save_selected_count(l, selected_count, total_count)),
                     )
                     .child(
                         h_flex()
@@ -85,7 +78,7 @@ impl SaveView {
                                 Button::new("fmt-select-all")
                                     .ghost()
                                     .xsmall()
-                                    .label("All")
+                                    .label(i18n::save_select_all(l))
                                     .disabled(total_count == 0 || selected_count == total_count)
                                     .on_click(cx.listener(|this, _, window, cx| {
                                         this.select_all_streams(window, cx);
@@ -95,7 +88,7 @@ impl SaveView {
                                 Button::new("fmt-select-none")
                                     .ghost()
                                     .xsmall()
-                                    .label("None")
+                                    .label(i18n::save_select_none(l))
                                     .disabled(selected_count == 0)
                                     .on_click(cx.listener(|this, _, window, cx| {
                                         this.clear_selected_streams(window, cx);
@@ -105,7 +98,7 @@ impl SaveView {
                                 Button::new("fmt-select-reset")
                                     .ghost()
                                     .xsmall()
-                                    .label("Reset")
+                                    .label(i18n::save_select_reset(l))
                                     .disabled(total_count == 0 || is_default_selection)
                                     .on_click(cx.listener(|this, _, window, cx| {
                                         this.reset_selected_streams(window, cx);
@@ -139,7 +132,7 @@ impl SaveView {
                     .min_w_0()
                     .gap_1p5()
                     .child(field_label(
-                        format!("{} ({count})", media_group_label(media_type)),
+                        i18n::save_media_group(l, media_type, count),
                         cx,
                     ))
                     .child(bordered_list(list_children, cx))
@@ -158,7 +151,7 @@ impl SaveView {
                         div()
                             .text_xs()
                             .text_color(cx.theme().muted_foreground)
-                            .child("No streams found in playlist."),
+                            .child(i18n::save_no_streams_found(l)),
                     )
                 })
                 .children(group_blocks),
@@ -172,12 +165,13 @@ impl SaveView {
         media_type: &MediaType,
         cx: &mut Context<Self>,
     ) -> AnyElement {
+        let l = lang(cx);
         let cells: Vec<AnyElement> = match media_type {
             MediaType::Video | MediaType::Audio => {
                 let (primary_label, rate_label) = if *media_type == MediaType::Video {
-                    ("Resolution", "FPS")
+                    (i18n::save_col_resolution(l), i18n::save_col_fps(l))
                 } else {
-                    ("Language", "Channels")
+                    (i18n::save_col_language(l), i18n::save_col_channels(l))
                 };
                 vec![
                     Self::stream_header_cell(
@@ -187,16 +181,21 @@ impl SaveView {
                         cx,
                     ),
                     Self::stream_header_cell(
-                        "Bandwidth",
+                        i18n::save_col_bandwidth(l),
                         Some(Self::STREAM_COL_BANDWIDTH_W),
                         false,
                         cx,
                     ),
-                    Self::stream_header_cell("Codec", Some(Self::STREAM_COL_CODEC_W), false, cx),
-                    Self::stream_header_cell(rate_label, Some(Self::STREAM_COL_RATE_W), false, cx),
-                    Self::stream_header_cell("Default KID", None, false, cx),
                     Self::stream_header_cell(
-                        "Duration",
+                        i18n::save_col_codec(l),
+                        Some(Self::STREAM_COL_CODEC_W),
+                        false,
+                        cx,
+                    ),
+                    Self::stream_header_cell(rate_label, Some(Self::STREAM_COL_RATE_W), false, cx),
+                    Self::stream_header_cell(i18n::save_col_default_kid(l), None, false, cx),
+                    Self::stream_header_cell(
+                        i18n::save_col_duration(l),
                         Some(Self::STREAM_COL_DURATION_W),
                         true,
                         cx,
@@ -204,13 +203,28 @@ impl SaveView {
                 ]
             }
             MediaType::Subtitles => vec![
-                Self::stream_header_cell("Language", Some(Self::STREAM_COL_PRIMARY_W), false, cx),
-                Self::stream_header_cell("Codec", None, false, cx),
-                Self::stream_header_cell("Duration", Some(Self::STREAM_COL_DURATION_W), true, cx),
+                Self::stream_header_cell(
+                    i18n::save_col_language(l),
+                    Some(Self::STREAM_COL_PRIMARY_W),
+                    false,
+                    cx,
+                ),
+                Self::stream_header_cell(i18n::save_col_codec(l), None, false, cx),
+                Self::stream_header_cell(
+                    i18n::save_col_duration(l),
+                    Some(Self::STREAM_COL_DURATION_W),
+                    true,
+                    cx,
+                ),
             ],
             MediaType::Undefined => vec![
-                Self::stream_header_cell("Stream", None, false, cx),
-                Self::stream_header_cell("Duration", Some(Self::STREAM_COL_DURATION_W), true, cx),
+                Self::stream_header_cell(i18n::save_col_stream(l), None, false, cx),
+                Self::stream_header_cell(
+                    i18n::save_col_duration(l),
+                    Some(Self::STREAM_COL_DURATION_W),
+                    true,
+                    cx,
+                ),
             ],
         };
 
@@ -323,6 +337,7 @@ impl SaveView {
         let duration_label = (!summary.live && summary.segment_count > 0)
             .then(|| format_duration_hms(summary.total_duration_secs));
 
+        let l = lang(cx);
         let trailing_cell = h_flex()
             .w(px(Self::STREAM_COL_DURATION_W))
             .flex_shrink_0()
@@ -330,10 +345,10 @@ impl SaveView {
             .justify_end()
             .gap_2()
             .when(is_encrypted && !has_default_kid, |el| {
-                el.child(Tag::secondary().small().child("Encrypted"))
+                el.child(Tag::secondary().small().child(i18n::save_tag_encrypted(l)))
             })
             .when(summary.live, |el| {
-                el.child(Tag::danger().small().child("LIVE"))
+                el.child(Tag::danger().small().child(i18n::save_tag_live(l)))
             })
             .when_some(duration_label, |el, dur| {
                 el.child(

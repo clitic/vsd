@@ -17,12 +17,14 @@ use gpui_kit::{
 
 use super::SaveView;
 use crate::{
+    i18n::{self, lang},
     settings::{SettingsGlobal, format_headers_lines, parse_headers_lines},
     widgets::{collapsible_section, field_label, headers_field, input_paste_button},
 };
 
 impl SaveView {
     pub(super) fn render_source_card(&self, window: &Window, cx: &mut Context<Self>) -> AnyElement {
+        let l = lang(cx);
         let has_capture_cookies = self.attached_cookies_netscape.is_some();
         let has_capture_headers = self.attached_headers_count > 0;
         let attached_badge = (has_capture_cookies || has_capture_headers).then(|| {
@@ -31,16 +33,17 @@ impl SaveView {
                 .items_center()
                 .flex_wrap()
                 .when(has_capture_headers, |el| {
-                    el.child(Tag::primary().small().child(format!(
-                        "{} header(s) attached from Capture",
-                        self.attached_headers_count
-                    )))
+                    el.child(
+                        Tag::primary()
+                            .small()
+                            .child(i18n::save_attached_headers(l, self.attached_headers_count)),
+                    )
                 })
                 .when_some(self.attached_cookies_netscape.as_ref(), |el, (_, count)| {
                     el.child(
                         Tag::primary()
                             .small()
-                            .child(format!("{count} browser cookie(s) attached from Capture")),
+                            .child(i18n::save_attached_browser_cookies(l, *count)),
                     )
                 })
                 .child(
@@ -48,7 +51,7 @@ impl SaveView {
                         .ghost()
                         .xsmall()
                         .icon(Icon::new(LucideIcon::Trash))
-                        .accessibility_label("Clear attached capture headers and cookies")
+                        .accessibility_label(i18n::save_clear_attached_a11y(l))
                         .on_click(cx.listener(|this, _, window, cx| {
                             this.attached_headers_count = 0;
                             this.attached_cookies_netscape = None;
@@ -66,6 +69,7 @@ impl SaveView {
         let paste_btn = input_paste_button(
             "paste-save-url-btn",
             false,
+            cx,
             cx.listener(|this, _, window, cx| {
                 this.paste_url_from_clipboard(window, cx);
             }),
@@ -85,7 +89,7 @@ impl SaveView {
                             .flex_1()
                             .min_w_0()
                             .gap_1()
-                            .child(field_label("Base URL", cx))
+                            .child(field_label(i18n::save_base_url_label(l), cx))
                             .child(Input::new(&self.base_url_input).cleanable(true).small()),
                     )
                     .child(
@@ -93,7 +97,7 @@ impl SaveView {
                             .flex_1()
                             .min_w_0()
                             .gap_1()
-                            .child(field_label("Clip Range", cx))
+                            .child(field_label(i18n::save_clip_range_label(l), cx))
                             .child(Input::new(&self.clip_input).cleanable(true).small()),
                     ),
             )
@@ -106,7 +110,7 @@ impl SaveView {
                             .flex_1()
                             .min_w_0()
                             .gap_1()
-                            .child(field_label("Query Parameters", cx))
+                            .child(field_label(i18n::save_query_params_label(l), cx))
                             .child(Input::new(&self.query_input).cleanable(true).small()),
                     )
                     .child(
@@ -114,7 +118,7 @@ impl SaveView {
                             .flex_1()
                             .min_w_0()
                             .gap_1()
-                            .child(field_label("Cookies File", cx))
+                            .child(field_label(i18n::cookies_file(l), cx))
                             .child(
                                 h_flex()
                                     .gap_2()
@@ -129,7 +133,7 @@ impl SaveView {
                                         Button::new("save-browse-cookies")
                                             .outline()
                                             .small()
-                                            .label("Browse")
+                                            .label(i18n::browse(l))
                                             .on_click(cx.listener(|this, _, window, cx| {
                                                 this.browse_cookies_file(window, cx);
                                             })),
@@ -147,7 +151,7 @@ impl SaveView {
             .into_any_element();
 
         let options_section = collapsible_section(
-            "Extra Options",
+            i18n::extra_options(l),
             "save-options-toggle",
             "save-options-collapsible",
             self.options_open,
@@ -180,7 +184,7 @@ impl SaveView {
                                 Button::new("browse-playlist")
                                     .outline()
                                     .icon(Icon::new(LucideIcon::FolderOpen))
-                                    .label("Browse")
+                                    .label(i18n::browse(l))
                                     .on_click(cx.listener(|this, _, window, cx| {
                                         this.browse_playlist_file(window, cx);
                                     })),
@@ -190,9 +194,9 @@ impl SaveView {
                                     .primary()
                                     .icon(Icon::new(LucideIcon::Search))
                                     .label(if self.loading_playlist {
-                                        "Loading Streams"
+                                        i18n::save_loading_streams(l)
                                     } else {
-                                        "Load Streams"
+                                        i18n::save_load_streams(l)
                                     })
                                     .loading(self.loading_playlist)
                                     .disabled(self.loading_playlist || headers_error.is_some())

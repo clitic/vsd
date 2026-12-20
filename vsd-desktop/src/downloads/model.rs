@@ -25,18 +25,6 @@ pub enum DownloadStatus {
 }
 
 impl DownloadStatus {
-    pub fn label(self) -> &'static str {
-        match self {
-            Self::Queued => "Queued",
-            Self::Downloading => "Downloading",
-            Self::Pausing => "Pausing...",
-            Self::Paused => "Paused",
-            Self::Muxing => "Muxing",
-            Self::Completed => "Completed",
-            Self::Failed => "Failed",
-        }
-    }
-
     pub fn is_active(self) -> bool {
         matches!(
             self,

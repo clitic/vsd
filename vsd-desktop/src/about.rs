@@ -9,7 +9,10 @@ use gpui_kit::{
     div,
 };
 
-use crate::widgets::{grouped_card, page_header};
+use crate::{
+    i18n::{self, lang},
+    widgets::{grouped_card, page_header},
+};
 
 pub struct AboutView;
 
@@ -85,6 +88,7 @@ impl AboutView {
 
 impl Render for AboutView {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let l = lang(cx);
         let overview_header = v_flex()
             .w_full()
             .min_w_0()
@@ -105,7 +109,7 @@ impl Render for AboutView {
                             .text_base()
                             .font_semibold()
                             .text_color(cx.theme().foreground)
-                            .child("Video Stream Downloader"),
+                            .child(i18n::app_title(l)),
                     )
                     .child(Tag::secondary().small().child(format!("v{}", vsd::VERSION))),
             )
@@ -113,7 +117,7 @@ impl Render for AboutView {
                 div()
                     .text_sm()
                     .text_color(cx.theme().muted_foreground)
-                    .child(env!("CARGO_PKG_DESCRIPTION")),
+                    .child(i18n::about_description(l)),
             )
             .into_any_element();
 
@@ -177,33 +181,33 @@ impl Render for AboutView {
             None,
             vec![
                 overview_header,
-                Self::info_row(LucideIcon::User, "Author", author_value, cx),
-                Self::info_row(LucideIcon::Scale, "License", license_value, cx),
+                Self::info_row(LucideIcon::User, i18n::about_author(l), author_value, cx),
+                Self::info_row(LucideIcon::Scale, i18n::about_license(l), license_value, cx),
                 Self::link_row(
                     "about-link-docs",
                     LucideIcon::BookOpen,
-                    "Documentation",
+                    i18n::about_docs(l),
                     "https://clitic.github.io/vsd",
                     cx,
                 ),
                 Self::link_row(
                     "about-link-releases",
                     LucideIcon::Tag,
-                    "Releases",
+                    i18n::about_releases(l),
                     "https://github.com/clitic/vsd/releases",
                     cx,
                 ),
                 Self::link_row(
                     "about-link-repo",
                     LucideIcon::Github,
-                    "Source Repository",
+                    i18n::about_repo(l),
                     "https://github.com/clitic/vsd",
                     cx,
                 ),
                 Self::link_row(
                     "about-link-issues",
                     LucideIcon::CircleAlert,
-                    "Issue Tracker",
+                    i18n::about_issues(l),
                     "https://github.com/clitic/vsd/issues",
                     cx,
                 ),
@@ -220,8 +224,8 @@ impl Render for AboutView {
             .p_6()
             .gap_5()
             .child(page_header(
-                "About",
-                "Application details and project resources.",
+                i18n::about_title(l),
+                i18n::about_subtitle(l),
                 None,
                 cx,
             ))

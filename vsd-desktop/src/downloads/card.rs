@@ -18,6 +18,7 @@ use vsd::{playlist::MediaType, progress::Eta};
 
 use super::{DownloadJobSnapshot, DownloadStatus, DownloadsView};
 use crate::{
+    i18n::{self, lang},
     motion::card_enter,
     util::{format_bytes, split_hms},
     widgets::{bordered_list, collapsible_section},
@@ -150,7 +151,7 @@ impl DownloadsView {
             .iter()
             .enumerate()
             .map(|(ix, st)| {
-                let st_tag = Self::stream_status_tag(st.status);
+                let st_tag = Self::stream_status_tag(st.status, cx);
                 let media_icon = Self::media_type_icon(&st.media_type);
 
                 let row_stats = [
@@ -224,14 +225,15 @@ impl DownloadsView {
         job: &DownloadJobSnapshot,
         cx: &mut Context<Self>,
     ) -> AnyElement {
+        let l = lang(cx);
         let id = job.id;
         let expanded = self.expanded_jobs.contains(&id);
 
         let is_muxed_ready = job.mux_plan.will_mux() && job.status == DownloadStatus::Completed;
         let (open_icon, open_a11y) = if is_muxed_ready {
-            (LucideIcon::ExternalLink, "Open downloaded file")
+            (LucideIcon::ExternalLink, i18n::downloads_open_file_a11y(l))
         } else {
-            (LucideIcon::FolderOpen, "Open download folder")
+            (LucideIcon::FolderOpen, i18n::downloads_open_folder_a11y(l))
         };
         let stream_rows = Self::render_stream_rows(job, cx);
 
@@ -270,11 +272,11 @@ impl DownloadsView {
                                                 .child(job.title.clone()),
                                         )
                                         .when_some(Self::status_tag(job.status), |el, tag| {
-                                            el.child(
-                                                div()
-                                                    .flex_shrink_0()
-                                                    .child(tag.small().child(job.status.label())),
-                                            )
+                                            el.child(div().flex_shrink_0().child(
+                                                tag.small().child(i18n::downloads_status_label(
+                                                    l, job.status,
+                                                )),
+                                            ))
                                         }),
                                 )
                                 .child(
@@ -305,7 +307,7 @@ impl DownloadsView {
                                                 .ghost()
                                                 .small()
                                                 .icon(Icon::new(LucideIcon::Pause))
-                                                .accessibility_label("Pause download")
+                                                .accessibility_label(i18n::downloads_pause_a11y(l))
                                                 .on_click(cx.listener(move |this, _, _, _| {
                                                     this.download_manager.pause_job(id);
                                                 })),
@@ -318,7 +320,7 @@ impl DownloadsView {
                                             .ghost()
                                             .small()
                                             .icon(Icon::new(LucideIcon::Play))
-                                            .accessibility_label("Resume download")
+                                            .accessibility_label(i18n::downloads_resume_a11y(l))
                                             .on_click(cx.listener(move |this, _, window, cx| {
                                                 if let Err(e) = this.download_manager.resume_job(id)
                                                 {
@@ -345,7 +347,7 @@ impl DownloadsView {
                                         .ghost()
                                         .small()
                                         .icon(Icon::new(LucideIcon::Trash))
-                                        .accessibility_label("Delete or remove download")
+                                        .accessibility_label(i18n::downloads_remove_a11y(l))
                                         .on_click(cx.listener(move |this, _, window, cx| {
                                             this.confirm_remove_job(id, window, cx);
                                         })),
@@ -370,7 +372,7 @@ impl DownloadsView {
                         .into_any_element();
 
                     el.child(collapsible_section(
-                        format!("Streams ({stream_count})"),
+                        i18n::downloads_streams_count(l, stream_count),
                         SharedString::from(format!("job-streams-toggle-{id}")),
                         SharedString::from(format!("job-streams-col-{id}")),
                         expanded,

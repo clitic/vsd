@@ -5,6 +5,7 @@ mod app;
 mod capture;
 mod downloads;
 mod drm;
+mod i18n;
 mod license;
 mod motion;
 mod muxer;

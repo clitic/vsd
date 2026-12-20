@@ -18,6 +18,7 @@ use gpui_kit::{
 use super::LicenseView;
 use crate::{
     drm::DrmSystem,
+    i18n::{self, lang},
     widgets::{
         card_title, collapsible_section, field_label, headers_field, input_paste_button, pick_path,
     },
@@ -25,6 +26,7 @@ use crate::{
 
 impl LicenseView {
     fn render_drm_provider_card(&self, system: DrmSystem, cx: &mut Context<Self>) -> AnyElement {
+        let l = lang(cx);
         let is_wv = system == DrmSystem::Widevine;
         let (
             card_id,
@@ -45,9 +47,9 @@ impl LicenseView {
                 "lic-enable-wv",
                 "paste-license-wv-url-btn",
                 "lic-browse-wvd",
-                "Widevine License URL",
-                "Widevine Device (.wvd)",
-                "Select Widevine .wvd device",
+                i18n::license_wv_url_label(l),
+                i18n::license_wv_device_label(l),
+                i18n::license_pick_wvd(l),
                 self.enable_widevine,
                 &self.wv_url_input,
                 &self.wv_device_input,
@@ -59,9 +61,9 @@ impl LicenseView {
                 "lic-enable-pr",
                 "paste-license-pr-url-btn",
                 "lic-browse-prd",
-                "PlayReady License URL",
-                "PlayReady Device (.prd)",
-                "Select PlayReady .prd device",
+                i18n::license_pr_url_label(l),
+                i18n::license_pr_device_label(l),
+                i18n::license_pick_prd(l),
                 self.enable_playready,
                 &self.pr_url_input,
                 &self.pr_device_input,
@@ -71,6 +73,7 @@ impl LicenseView {
         let paste_btn = input_paste_button(
             paste_id,
             !enabled,
+            cx,
             cx.listener(move |this, _, window, cx| {
                 this.paste_into(&url_target, window, cx);
             }),
@@ -94,7 +97,7 @@ impl LicenseView {
                             .child(
                                 Switch::new(switch_id)
                                     .checked(enabled)
-                                    .accessibility_label(format!("Enable {title}"))
+                                    .accessibility_label(i18n::license_enable_a11y(l, title))
                                     .on_change(cx.listener(move |this, v: &bool, _, cx| {
                                         if is_wv {
                                             this.enable_widevine = *v;
@@ -139,7 +142,7 @@ impl LicenseView {
                                         Button::new(browse_id)
                                             .outline()
                                             .small()
-                                            .label("Browse")
+                                            .label(i18n::browse(l))
                                             .disabled(!enabled)
                                             .on_click(cx.listener(move |_, _, window, cx| {
                                                 let target = dev_target.clone();
@@ -167,11 +170,13 @@ impl LicenseView {
     }
 
     pub(super) fn render_form(&self, window: &Window, cx: &mut Context<Self>) -> AnyElement {
+        let l = lang(cx);
         let input_source = self.input_source.clone();
         let source_target = self.input_source.clone();
         let source_paste_btn = input_paste_button(
             "paste-license-source-btn",
             false,
+            cx,
             cx.listener(move |this, _, window, cx| {
                 this.paste_into(&source_target, window, cx);
             }),
@@ -195,7 +200,7 @@ impl LicenseView {
             .into_any_element();
 
         let options_section = collapsible_section(
-            "Extra Options",
+            i18n::extra_options(l),
             "lic-options-toggle",
             "lic-options-collapsible",
             self.options_open,
@@ -226,11 +231,11 @@ impl LicenseView {
                             Button::new("lic-browse-input")
                                 .outline()
                                 .icon(Icon::new(LucideIcon::FolderOpen))
-                                .label("Browse")
+                                .label(i18n::browse(l))
                                 .on_click(cx.listener(move |_, _, window, cx| {
                                     let target = input_source.clone();
                                     pick_path(
-                                        "Select init.mp4 or playlist file",
+                                        i18n::license_pick_input(lang(cx)),
                                         false,
                                         window,
                                         cx,
@@ -247,9 +252,9 @@ impl LicenseView {
                                 .primary()
                                 .icon(Icon::new(LucideIcon::KeyRound))
                                 .label(if self.requesting {
-                                    "Requesting Keys"
+                                    i18n::license_requesting_keys(l)
                                 } else {
-                                    "Request Keys"
+                                    i18n::license_request_keys(l)
                                 })
                                 .loading(self.requesting)
                                 .disabled(self.requesting || headers_error.is_some())

@@ -21,7 +21,10 @@ use vsd::{
     },
 };
 
-use crate::util::{atomic_write_json, non_empty_path, non_empty_str};
+use crate::{
+    i18n::Language,
+    util::{atomic_write_json, non_empty_path, non_empty_str},
+};
 
 pub const MIN_THREADS: u8 = 1;
 pub const MAX_THREADS: u8 = 16;
@@ -55,6 +58,7 @@ where
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct AppSettings {
+    pub language: Language,
     pub download_dir: PathBuf,
     pub ffmpeg_path: Option<PathBuf>,
     pub concurrent_downloads: u8,
@@ -80,6 +84,7 @@ impl Default for AppSettings {
             headers: Vec::new(),
             widevine_device: None,
             playready_device: None,
+            language: Language::default(),
         }
     }
 }

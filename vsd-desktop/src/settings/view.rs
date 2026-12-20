@@ -20,12 +20,14 @@ use super::{
     format_headers_lines, parse_headers_lines, update_and_save_settings,
 };
 use crate::{
+    i18n::{self, Language, lang},
     util::{non_empty_path, opt_path_string},
     widgets::page_header,
 };
 
 pub struct SettingsView {
     default_settings: AppSettings,
+    last_lang: Language,
     pub(super) auto_ffmpeg_path: Option<PathBuf>,
     pub(super) custom_ffmpeg_missing: bool,
 
@@ -48,22 +50,31 @@ impl SettingsView {
     pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
         let default_settings = AppSettings::default();
         let initial = cx.global::<SettingsGlobal>().0.clone();
+        let l = initial.language;
         let auto_ffmpeg_path = vsd::find_ffmpeg();
         let custom_ffmpeg_missing =
             non_empty_path(initial.ffmpeg_path.as_deref()).is_some_and(|p| !p.exists());
         let mut subscriptions = Vec::new();
 
-        subscriptions.push(cx.observe_global::<SettingsGlobal>(|this, cx| {
-            if non_empty_path(cx.global::<SettingsGlobal>().0.ffmpeg_path.as_deref()).is_none() {
-                this.custom_ffmpeg_missing = false;
-            }
-            cx.notify();
-        }));
+        subscriptions.push(
+            cx.observe_global_in::<SettingsGlobal>(window, |this, window, cx| {
+                let settings = &cx.global::<SettingsGlobal>().0;
+                if non_empty_path(settings.ffmpeg_path.as_deref()).is_none() {
+                    this.custom_ffmpeg_missing = false;
+                }
+                let current_lang = settings.language;
+                if this.last_lang != current_lang {
+                    this.last_lang = current_lang;
+                    this.sync_placeholders(current_lang, window, cx);
+                }
+                cx.notify();
+            }),
+        );
 
         let download_dir_input = Self::required_text_input(
             window,
             cx,
-            "Select destination folder",
+            i18n::settings_download_dir_placeholder(l),
             initial.download_dir.display().to_string(),
             || default_download_dir().display().to_string(),
             |s, val| {
@@ -83,11 +94,14 @@ impl SettingsView {
             .unwrap_or_default();
         let ffmpeg_path_input =
             Self::ffmpeg_text_input(window, cx, initial_ffmpeg, &mut subscriptions);
+        ffmpeg_path_input.update(cx, |inp, cx| {
+            inp.set_placeholder(i18n::settings_ffmpeg_placeholder(l), window, cx);
+        });
 
         let proxy_input = Self::optional_text_input(
             window,
             cx,
-            "http://127.0.0.1:8080 or socks5://127.0.0.1:1080",
+            i18n::settings_proxy_placeholder(l),
             initial.proxy.clone().unwrap_or_default(),
             |s, val| s.proxy = val,
             &mut subscriptions,
@@ -126,7 +140,7 @@ impl SettingsView {
         let widevine_device_input = Self::optional_text_input(
             window,
             cx,
-            "Path to device.wvd",
+            i18n::settings_wvd_placeholder(l),
             opt_path_string(initial.widevine_device.as_deref()),
             |s, val| s.widevine_device = val.map(PathBuf::from),
             &mut subscriptions,
@@ -135,7 +149,7 @@ impl SettingsView {
         let playready_device_input = Self::optional_text_input(
             window,
             cx,
-            "Path to device.prd",
+            i18n::settings_prd_placeholder(l),
             opt_path_string(initial.playready_device.as_deref()),
             |s, val| s.playready_device = val.map(PathBuf::from),
             &mut subscriptions,
@@ -144,7 +158,7 @@ impl SettingsView {
         let default_cookies_input = Self::optional_text_input(
             window,
             cx,
-            "Path to Netscape cookies.txt",
+            i18n::cookies_path_placeholder(l),
             opt_path_string(initial.cookies_path.as_deref()),
             |s, val| s.cookies_path = val.map(PathBuf::from),
             &mut subscriptions,
@@ -153,7 +167,7 @@ impl SettingsView {
         let default_headers_input = cx.new(|cx| {
             TextareaState::new(window, cx)
                 .rows(3)
-                .placeholder("Key: Value (one per line)")
+                .placeholder(i18n::headers_placeholder(l))
                 .default_value(format_headers_lines(&initial.headers))
         });
         let headers_sub = cx.subscribe_in(
@@ -188,6 +202,7 @@ impl SettingsView {
 
         Self {
             default_settings,
+            last_lang: l,
             auto_ffmpeg_path,
             custom_ffmpeg_missing,
             download_dir_input,
@@ -204,6 +219,30 @@ impl SettingsView {
             headers_error: None,
             _subscriptions: subscriptions,
         }
+    }
+
+    fn sync_placeholders(&self, l: Language, window: &mut Window, cx: &mut App) {
+        self.download_dir_input.update(cx, |inp, cx| {
+            inp.set_placeholder(i18n::settings_download_dir_placeholder(l), window, cx);
+        });
+        self.ffmpeg_path_input.update(cx, |inp, cx| {
+            inp.set_placeholder(i18n::settings_ffmpeg_placeholder(l), window, cx);
+        });
+        self.proxy_input.update(cx, |inp, cx| {
+            inp.set_placeholder(i18n::settings_proxy_placeholder(l), window, cx);
+        });
+        self.widevine_device_input.update(cx, |inp, cx| {
+            inp.set_placeholder(i18n::settings_wvd_placeholder(l), window, cx);
+        });
+        self.playready_device_input.update(cx, |inp, cx| {
+            inp.set_placeholder(i18n::settings_prd_placeholder(l), window, cx);
+        });
+        self.default_cookies_input.update(cx, |inp, cx| {
+            inp.set_placeholder(i18n::cookies_path_placeholder(l), window, cx);
+        });
+        self.default_headers_input.update(cx, |inp, cx| {
+            inp.set_placeholder(i18n::headers_placeholder(l), window, cx);
+        });
     }
 
     pub(super) fn refresh_ffmpeg_status(&mut self, cx: &App) {
@@ -266,13 +305,15 @@ impl SettingsView {
             inp.set_value(format_headers_lines(&defaults.headers), window, cx);
         });
 
-        window.push_notification(Notification::info("Restored default settings."), cx);
+        let l = defaults.language;
+        window.push_notification(Notification::info(i18n::settings_reset_done(l)), cx);
         cx.notify();
     }
 }
 
 impl Render for SettingsView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let l = lang(cx);
         let is_default = cx.global::<SettingsGlobal>().0 == self.default_settings
             && self.headers_error.is_none();
 
@@ -280,7 +321,7 @@ impl Render for SettingsView {
             .outline()
             .small()
             .icon(Icon::new(LucideIcon::RotateCcw))
-            .label("Reset Defaults")
+            .label(i18n::settings_reset_defaults(l))
             .disabled(is_default)
             .on_click(cx.listener(|this, _, window, cx| {
                 this.reset_to_defaults(window, cx);
@@ -296,11 +337,12 @@ impl Render for SettingsView {
             .p_6()
             .gap_5()
             .child(page_header(
-                "Settings",
-                "Download paths, concurrency limits, network defaults, and DRM devices.",
+                i18n::settings_page_title(l),
+                i18n::settings_page_subtitle(l),
                 Some(reset_btn),
                 cx,
             ))
+            .child(self.render_general_group(cx))
             .child(self.render_storage_group(cx))
             .child(self.render_engine_group(cx))
             .child(self.render_network_group(window, cx))

@@ -13,6 +13,7 @@ use super::{
     DownloadJobSnapshot, DownloadStatus, DownloadsView, StreamDownloadStatus,
     StreamProgressSnapshot,
 };
+use crate::i18n::{self, lang};
 
 impl DownloadsView {
     fn progress_color(status: DownloadStatus, cx: &App) -> Hsla {
@@ -51,13 +52,18 @@ impl DownloadsView {
             .or_else(|| Some((total - 1, &job.streams[total - 1])))
     }
 
-    pub(super) fn stream_status_tag(status: StreamDownloadStatus) -> Option<(&'static str, Tag)> {
+    pub(super) fn stream_status_tag(
+        status: StreamDownloadStatus,
+        cx: &App,
+    ) -> Option<(&'static str, Tag)> {
         match status {
             StreamDownloadStatus::Pending
             | StreamDownloadStatus::Downloading
             | StreamDownloadStatus::Paused
             | StreamDownloadStatus::Completed => None,
-            StreamDownloadStatus::Failed => Some(("Failed", Tag::danger())),
+            StreamDownloadStatus::Failed => {
+                Some((i18n::downloads_stream_failed(lang(cx)), Tag::danger()))
+            }
         }
     }
 
@@ -71,6 +77,7 @@ impl DownloadsView {
     }
 
     pub(super) fn render_progress_stack(job: &DownloadJobSnapshot, cx: &App) -> AnyElement {
+        let l = lang(cx);
         let id = job.id;
         let is_muxing = matches!(job.status, DownloadStatus::Muxing);
         let overall_color = Self::progress_color(job.status, cx);
@@ -85,7 +92,7 @@ impl DownloadsView {
             DownloadStatus::Queued | DownloadStatus::Downloading => LucideIcon::Download,
         };
         let overall_right = if is_muxing {
-            "Muxing".to_string()
+            i18n::downloads_status_label(l, DownloadStatus::Muxing).to_owned()
         } else {
             format!("{:.1}%", job.overall_percent)
         };
@@ -112,7 +119,7 @@ impl DownloadsView {
                                     .text_xs()
                                     .font_medium()
                                     .text_color(fg)
-                                    .child("Overall"),
+                                    .child(i18n::downloads_overall(l)),
                             ),
                     )
                     .child(
@@ -129,7 +136,7 @@ impl DownloadsView {
                     .value(job.overall_percent)
                     .loading(is_muxing)
                     .color(overall_color)
-                    .accessibility_label("Overall download progress")
+                    .accessibility_label(i18n::downloads_overall_prog_a11y(l))
                     .small(),
             );
 
@@ -151,7 +158,7 @@ impl DownloadsView {
                     if all_streams_done {
                         (
                             LucideIcon::ListChecks,
-                            format!("{total_streams} / {total_streams} streams downloaded"),
+                            i18n::downloads_all_streams_done(l, total_streams),
                             None,
                             "100.0%".to_string(),
                             100.0f32,
@@ -159,10 +166,11 @@ impl DownloadsView {
                         )
                     } else {
                         let label = if total_streams > 1 {
-                            format!(
-                                "Stream {}/{total_streams} \u{00b7} {}",
+                            i18n::downloads_stream_item_label(
+                                l,
                                 stream_ix + 1,
-                                st.label
+                                total_streams,
+                                &st.label,
                             )
                         } else {
                             st.label.clone()
@@ -235,7 +243,7 @@ impl DownloadsView {
                         Progress::new(("job-stream-subprog", id))
                             .value(sub_percent)
                             .color(sub_color)
-                            .accessibility_label("Per-stream download progress")
+                            .accessibility_label(i18n::downloads_stream_prog_a11y(l))
                             .with_size(Size::XSmall),
                     )
             })

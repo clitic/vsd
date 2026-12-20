@@ -26,6 +26,7 @@ use crate::{
     capture::CaptureView,
     downloads::{DownloadManager, DownloadManagerEvent, DownloadStatus, DownloadsView},
     drm::DrmSystem,
+    i18n::{self, Language, lang},
     license::LicenseView,
     motion::page_enter,
     save::SaveView,
@@ -45,14 +46,14 @@ pub enum ActiveSection {
 }
 
 impl ActiveSection {
-    pub fn title(&self) -> &'static str {
+    pub fn title(&self, l: Language) -> &'static str {
         match self {
-            Self::Save => "Save",
-            Self::Capture => "Capture",
-            Self::License => "License",
-            Self::Downloads => "Downloads",
-            Self::Settings => "Settings",
-            Self::About => "About",
+            Self::Save => i18n::nav_save(l),
+            Self::Capture => i18n::nav_capture(l),
+            Self::License => i18n::nav_license(l),
+            Self::Downloads => i18n::nav_downloads(l),
+            Self::Settings => i18n::nav_settings(l),
+            Self::About => i18n::nav_about(l),
         }
     }
 
@@ -212,10 +213,8 @@ impl VsdApp {
                         }
                     }
                     DownloadManagerEvent::JobCompleted { target } => {
-                        window.push_notification(
-                            Notification::success(format!("{target} download finished.")),
-                            cx,
-                        );
+                        let msg = i18n::download_finished(lang(cx), &target);
+                        window.push_notification(Notification::success(msg), cx);
                     }
                 });
                 if keep_going.is_err() {
@@ -243,9 +242,10 @@ impl VsdApp {
     fn render_sidebar(&self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let active = self.active_section;
         let active_count = self.active_downloads_count;
+        let l = lang(cx);
 
         let nav_item = |section: ActiveSection, icon: LucideIcon| {
-            SidebarMenuItem::new(section.title())
+            SidebarMenuItem::new(section.title(l))
                 .icon(Icon::new(icon))
                 .active(active == section)
                 .on_click(cx.listener(move |this, _, _, cx| {
@@ -254,7 +254,7 @@ impl VsdApp {
                 }))
         };
 
-        let downloads_item = SidebarMenuItem::new(ActiveSection::Downloads.title())
+        let downloads_item = SidebarMenuItem::new(ActiveSection::Downloads.title(l))
             .icon(Icon::new(LucideIcon::ArrowDownToLine))
             .active(active == ActiveSection::Downloads)
             .when(active_count > 0, |item| {
@@ -317,6 +317,7 @@ impl VsdApp {
 impl Render for VsdApp {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let download_dir = cx.global::<SettingsGlobal>().0.effective_download_dir();
+        let l = lang(cx);
 
         let title_bar = TitleBar::new().child(
             h_flex()
@@ -329,12 +330,7 @@ impl Render for VsdApp {
                         .gap_2()
                         .items_center()
                         .child(Icon::new(LucideIcon::Film).small())
-                        .child(
-                            div()
-                                .text_sm()
-                                .font_semibold()
-                                .child("Video Stream Downloader"),
-                        )
+                        .child(div().text_sm().font_semibold().child(i18n::app_title(l)))
                         .child(
                             div()
                                 .text_sm()
@@ -345,7 +341,7 @@ impl Render for VsdApp {
                             div()
                                 .text_sm()
                                 .text_color(cx.theme().muted_foreground)
-                                .child(self.active_section.title()),
+                                .child(self.active_section.title(l)),
                         ),
                 )
                 .child(h_flex().gap_2().items_center().when(
@@ -415,7 +411,7 @@ impl Render for VsdApp {
                 .ghost()
                 .xsmall()
                 .icon(Icon::new(LucideIcon::Github))
-                .accessibility_label("Open vsd repository on GitHub")
+                .accessibility_label(i18n::github_repo_a11y(l))
                 .on_click(|_, _, cx| {
                     cx.open_url("https://github.com/clitic/vsd");
                 }),

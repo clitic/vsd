@@ -32,6 +32,7 @@ use self::{
 use crate::{
     app::CaptureToSaveEvent,
     downloads::DownloadManager,
+    i18n::{self, lang},
     settings::SettingsGlobal,
     util::non_empty_str,
     widgets::{input_paste_button, page_header, paste_clipboard_into_input, pick_path},
@@ -61,8 +62,9 @@ impl CaptureView {
     ) -> Self {
         let default_cookies = cx.global::<SettingsGlobal>().0.cookies_path.clone();
 
-        let url_input =
-            cx.new(|cx| InputState::new(window, cx).placeholder("https://example.com/watch"));
+        let url_input = cx.new(|cx| {
+            InputState::new(window, cx).placeholder(i18n::capture_url_placeholder(lang(cx)))
+        });
 
         let sub_url = cx.subscribe_in(
             &url_input,
@@ -107,7 +109,7 @@ impl CaptureView {
     fn browse_cookies_file(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let entity = cx.entity().downgrade();
         pick_path(
-            "Select Netscape cookies.txt",
+            i18n::pick_cookies_prompt(lang(cx)),
             false,
             window,
             cx,
@@ -127,7 +129,7 @@ impl CaptureView {
 
         let url = self.url_input.read(cx).value().trim().to_string();
         if url.is_empty() {
-            self.status_error = Some("Enter a webpage URL before starting capture.".to_string());
+            self.status_error = Some(i18n::capture_err_empty_url(lang(cx)).to_string());
             cx.notify();
             return;
         }
@@ -204,9 +206,11 @@ impl CaptureView {
     }
 
     fn render_controls(&self, cx: &mut Context<Self>) -> AnyElement {
+        let l = lang(cx);
         let paste_btn = input_paste_button(
             "paste-capture-url-btn",
             self.capturing,
+            cx,
             cx.listener(|this, _, window, cx| {
                 this.paste_url_from_clipboard(window, cx);
             }),
@@ -216,6 +220,7 @@ impl CaptureView {
             &self.cookies,
             "cap-clear-cookies",
             self.capturing,
+            cx,
             cx.listener(|this, _, _, cx| {
                 this.cookies.set_path(None);
                 cx.notify();
@@ -243,6 +248,7 @@ impl CaptureView {
                             .child(load_cookies_button(
                                 "cap-load-cookies-btn",
                                 self.capturing,
+                                cx,
                                 cx.listener(|this, _, window, cx| {
                                     this.browse_cookies_file(window, cx);
                                 }),
@@ -251,7 +257,7 @@ impl CaptureView {
                                 Button::new("stop-capture-btn")
                                     .danger()
                                     .icon(Icon::new(LucideIcon::Close))
-                                    .label("Stop Capture")
+                                    .label(i18n::capture_stop(l))
                                     .on_click(cx.listener(|this, _, _, cx| {
                                         this.stop_capture(cx);
                                     }))
@@ -259,7 +265,7 @@ impl CaptureView {
                                 Button::new("start-capture-btn")
                                     .primary()
                                     .icon(Icon::new(LucideIcon::Radar))
-                                    .label("Start Capture")
+                                    .label(i18n::capture_start(l))
                                     .on_click(cx.listener(|this, _, window, cx| {
                                         this.start_capture(window, cx);
                                     }))
@@ -286,8 +292,8 @@ impl Render for CaptureView {
             .p_6()
             .gap_5()
             .child(div().flex_shrink_0().child(page_header(
-                "Capture Streams",
-                "Launch a Chrome/Chromium window and sniff live playlist requests (.m3u, .m3u8, .mpd).",
+                i18n::capture_title(lang(cx)),
+                i18n::capture_subtitle(lang(cx)),
                 None,
                 cx,
             )))

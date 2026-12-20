@@ -18,12 +18,17 @@ use gpui_kit::{
 
 use super::SaveView;
 use crate::{
-    drm::can_start_decrypted_download, motion::card_enter, muxer::MuxPlan, widgets::card_title,
+    drm::can_start_decrypted_download,
+    i18n::{self, lang},
+    motion::card_enter,
+    muxer::MuxPlan,
+    widgets::card_title,
 };
 
 impl SaveView {
     pub(super) fn render_output_section(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         self.loaded.as_ref()?;
+        let l = lang(cx);
 
         let has_selection = !self.selected_indices.is_empty();
         let show_dl_encrypted_btn = self.encryption_summary.any_encrypted && has_selection;
@@ -46,7 +51,7 @@ impl SaveView {
         let mode_tag: Option<AnyElement> = state.mux_plan.as_ref().map(|plan| {
             let label = match plan {
                 MuxPlan::Mux { container_ext, .. } => container_ext.to_ascii_uppercase(),
-                MuxPlan::NoMux => "Unmuxed".to_owned(),
+                MuxPlan::NoMux => i18n::unmuxed(l).to_owned(),
             };
             Tag::secondary().small().child(label).into_any_element()
         });
@@ -61,7 +66,7 @@ impl SaveView {
                     .xsmall()
                     .tab_stop(false)
                     .icon(Icon::new(LucideIcon::RotateCcw))
-                    .accessibility_label("Reset output filename")
+                    .accessibility_label(i18n::save_reset_filename_a11y(l))
                     .on_click(cx.listener(|this, _, window, cx| {
                         this.output_user_edited = false;
                         this.stashed_output_name = None;
@@ -86,7 +91,7 @@ impl SaveView {
                         h_flex()
                             .items_center()
                             .gap_2()
-                            .child(card_title("Output", cx))
+                            .child(card_title(i18n::save_output_title(l), cx))
                             .when_some(mode_tag, |el, tag| el.child(tag)),
                     )
                     .child(
@@ -94,7 +99,7 @@ impl SaveView {
                             Switch::new("opt-merge")
                                 .checked(self.merge && state.mux_possible)
                                 .disabled(!state.mux_possible)
-                                .accessibility_label("Mux streams")
+                                .accessibility_label(i18n::save_mux_streams_a11y(l))
                                 .on_change(cx.listener(|this, checked: &bool, window, cx| {
                                     this.merge = *checked;
                                     this.sync_default_output_name(window, cx);
@@ -109,15 +114,15 @@ impl SaveView {
             })
             .when(!self.ffmpeg_available, |el| {
                 el.child(
-                    Alert::warning(
-                        "output-ffmpeg-warning",
-                        "ffmpeg is unavailable. Install ffmpeg or set its path in Settings to enable muxing.",
-                    )
-                    .with_size(Size::Small),
+                    Alert::warning("output-ffmpeg-warning", i18n::save_ffmpeg_unavailable(l))
+                        .with_size(Size::Small),
                 )
             })
             .when_some(state.decrypt_conflict.as_ref(), |el, conflict| {
-                el.child(Alert::warning("output-conflict-alert", conflict.clone()).with_size(Size::Small))
+                el.child(
+                    Alert::warning("output-conflict-alert", conflict.clone())
+                        .with_size(Size::Small),
+                )
             })
             .child(
                 h_flex()
@@ -132,7 +137,7 @@ impl SaveView {
                             Button::new("dl-encrypted")
                                 .outline()
                                 .icon(Icon::new(LucideIcon::Lock))
-                                .label("Download Encrypted")
+                                .label(i18n::save_download_encrypted(l))
                                 .disabled(enc_blocked)
                                 .on_click(cx.listener(|this, _, window, cx| {
                                     this.start_download_clicked(false, window, cx);
@@ -143,7 +148,7 @@ impl SaveView {
                         Button::new("start-download-btn")
                             .primary()
                             .icon(Icon::new(LucideIcon::Download))
-                            .label("Start Download")
+                            .label(i18n::save_start_download(l))
                             .disabled(!can_start_download)
                             .on_click(cx.listener(|this, _, window, cx| {
                                 this.start_download_clicked(true, window, cx);

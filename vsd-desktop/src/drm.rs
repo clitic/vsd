@@ -9,6 +9,8 @@ use vsd::{
     },
 };
 
+use crate::i18n::{self, Language};
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum DrmSystem {
     Widevine,
@@ -18,12 +20,12 @@ pub enum DrmSystem {
 }
 
 impl DrmSystem {
-    pub fn label(self) -> &'static str {
+    pub fn label(self, l: Language) -> &'static str {
         match self {
             Self::Widevine => "Widevine",
             Self::PlayReady => "PlayReady",
             Self::Common => "Common",
-            Self::Other => "Other",
+            Self::Other => i18n::drm_other(l),
         }
     }
 

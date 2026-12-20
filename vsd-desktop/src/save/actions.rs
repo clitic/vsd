@@ -16,6 +16,7 @@ use crate::{
     app::DownloadQueuedEvent,
     downloads::{DownloadJobRequest, StartJobError},
     drm::{can_start_decrypted_download, parse_keys_str},
+    i18n::{self, lang},
     muxer::{
         MuxPlan, compute_selection_hash, evaluate_mux_plan, format_download_target,
         validate_custom_output_filename,
@@ -36,7 +37,7 @@ impl SaveView {
     pub(super) fn browse_playlist_file(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let entity = cx.entity().downgrade();
         pick_path(
-            "Select Playlist (.m3u8 / .mpd)",
+            i18n::save_pick_playlist_prompt(lang(cx)),
             false,
             window,
             cx,
@@ -54,7 +55,7 @@ impl SaveView {
     pub(super) fn browse_cookies_file(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let target = self.cookies_file_input.clone();
         pick_path(
-            "Select Netscape cookies.txt",
+            i18n::pick_cookies_prompt(lang(cx)),
             false,
             window,
             cx,
@@ -72,7 +73,7 @@ impl SaveView {
         }
         let input = self.url_input.read(cx).value().trim().to_string();
         if input.is_empty() {
-            self.load_error = Some("Enter a playlist URL or select a local file.".to_string());
+            self.load_error = Some(i18n::save_err_empty_playlist_input(lang(cx)).to_string());
             cx.notify();
             return;
         }
@@ -236,7 +237,7 @@ impl SaveView {
     ) {
         if self.loaded.is_none() || self.selected_indices.is_empty() {
             window.push_notification(
-                Notification::warning("Load a playlist and select at least one stream first."),
+                Notification::warning(i18n::save_warn_select_stream_first(lang(cx))),
                 cx,
             );
             return;
@@ -261,19 +262,19 @@ impl SaveView {
             }
 
             if !can_start_decrypted_download(&self.encryption_summary, Some(&parsed_res)) {
+                let l = lang(cx);
                 if let Some(unsupported) = &self.encryption_summary.has_unsupported {
                     window.push_notification(
-                        Notification::warning(format!(
-                            "Unsupported encryption ({unsupported}) detected on selected streams. Use 'Download Encrypted' to save raw segments."
+                        Notification::warning(i18n::save_unsupported_encryption_toast(
+                            l,
+                            unsupported,
                         )),
                         cx,
                     );
                     return;
                 }
                 window.push_notification(
-                    Notification::warning(
-                        "Enter all required decryption keys (KID:KEY) first, or use 'Download Encrypted'.",
-                    ),
+                    Notification::warning(i18n::save_warn_enter_required_keys(l)),
                     cx,
                 );
                 self.manual_keys_input.focus_handle(cx).focus(window, cx);
@@ -370,10 +371,8 @@ impl SaveView {
 
         match self.download_manager.start_job(req) {
             Ok(_) => {
-                window.push_notification(
-                    Notification::success(format!("{target} download started.")),
-                    cx,
-                );
+                let msg = i18n::download_started(lang(cx), &target);
+                window.push_notification(Notification::success(msg), cx);
                 cx.emit(DownloadQueuedEvent);
             }
             Err(StartJobError::Conflict(msg)) => {

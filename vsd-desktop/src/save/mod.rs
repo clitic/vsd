@@ -30,6 +30,7 @@ use crate::{
     app::{DownloadQueuedEvent, SaveToLicenseEvent},
     downloads::DownloadManager,
     drm::{EncryptionSummary, parse_keys_str, summarize_selected_encryption},
+    i18n::{self, Language, lang},
     muxer::{
         MuxPlan, compute_selection_hash, default_container_ext, evaluate_mux_plan,
         format_download_target, validate_custom_output_filename,
@@ -66,6 +67,7 @@ pub struct SaveView {
     last_default_cookies: Option<PathBuf>,
     last_download_dir: PathBuf,
     last_ffmpeg_path: Option<PathBuf>,
+    last_lang: Language,
     ffmpeg_available: bool,
     query_input: Entity<InputState>,
     clip_input: Entity<InputState>,
@@ -109,33 +111,34 @@ impl SaveView {
         let initial_cookies = settings.cookies_path.clone();
         let default_headers = format_headers_lines(&settings.headers);
         let headers_error = parse_headers_lines(&default_headers).err();
+        let l = settings.language;
 
-        let url_input = cx.new(|cx| {
-            InputState::new(window, cx)
-                .placeholder("https://example.com/playlist.m3u8, .mpd URL, or local playlist file")
-        });
+        let url_input =
+            cx.new(|cx| InputState::new(window, cx).placeholder(i18n::save_url_placeholder(l)));
         let base_url_input = cx
-            .new(|cx| InputState::new(window, cx).placeholder("https://cdn.example.com/streams/"));
-        let output_input = cx.new(|cx| InputState::new(window, cx).placeholder("vsd-output.mp4"));
+            .new(|cx| InputState::new(window, cx).placeholder(i18n::save_base_url_placeholder(l)));
+        let output_input = cx.new(|cx| {
+            InputState::new(window, cx).placeholder(i18n::save_output_placeholder_default(l))
+        });
         let headers_input = cx.new(|cx| {
             TextareaState::new(window, cx)
                 .rows(3)
-                .placeholder("Key: Value (one per line)")
+                .placeholder(i18n::headers_placeholder(l))
                 .default_value(default_headers)
         });
         let cookies_file_input = cx.new(|cx| {
             InputState::new(window, cx)
-                .placeholder("Path to Netscape cookies.txt")
+                .placeholder(i18n::cookies_path_placeholder(l))
                 .default_value(opt_path_string(initial_cookies.as_deref()))
         });
         let query_input =
-            cx.new(|cx| InputState::new(window, cx).placeholder("key=value&token=abc123"));
+            cx.new(|cx| InputState::new(window, cx).placeholder(i18n::save_query_placeholder(l)));
         let clip_input =
-            cx.new(|cx| InputState::new(window, cx).placeholder("01:00-05:30 or 30-90"));
+            cx.new(|cx| InputState::new(window, cx).placeholder(i18n::save_clip_placeholder(l)));
         let manual_keys_input = cx.new(|cx| {
             TextareaState::new(window, cx)
                 .rows(3)
-                .placeholder("KID:KEY in hex (one per line)")
+                .placeholder(i18n::save_manual_keys_placeholder(l))
         });
 
         let sub_url = cx.subscribe_in(
@@ -191,7 +194,9 @@ impl SaveView {
             let current_default = settings.cookies_path.clone();
             let current_download_dir = settings.effective_download_dir();
             let current_ffmpeg_path = settings.ffmpeg_path.clone();
+            let current_lang = settings.language;
             let ffmpeg_path_changed = this.last_ffmpeg_path != current_ffmpeg_path;
+            let lang_changed = this.last_lang != current_lang;
             let resolved_ffmpeg_available =
                 ffmpeg_path_changed.then(|| settings.resolved_ffmpeg().is_some());
 
@@ -208,7 +213,11 @@ impl SaveView {
                 this.last_ffmpeg_path = current_ffmpeg_path;
                 this.ffmpeg_available = available;
             }
-            if dir_changed || ffmpeg_path_changed {
+            if lang_changed {
+                this.last_lang = current_lang;
+                this.sync_placeholders(current_lang, window, cx);
+            }
+            if dir_changed || ffmpeg_path_changed || lang_changed {
                 this.last_download_dir = current_download_dir;
                 this.sync_default_output_name(window, cx);
             }
@@ -229,6 +238,7 @@ impl SaveView {
             last_default_cookies: initial_cookies,
             last_download_dir: initial_download_dir,
             last_ffmpeg_path: initial_ffmpeg_path,
+            last_lang: l,
             ffmpeg_available: initial_ffmpeg_available,
             query_input,
             clip_input,
@@ -359,7 +369,7 @@ impl SaveView {
                         plan,
                         &download_dir.join(compute_selection_hash(&selected)),
                     ),
-                    _ => "Select at least one stream above to enable download.".to_owned(),
+                    _ => i18n::save_select_stream_hint(lang(cx)).to_owned(),
                 };
                 let current_val = self.output_input.read(cx).value().to_string();
                 if self.output_user_edited
@@ -427,6 +437,35 @@ impl SaveView {
         };
     }
 
+    fn sync_placeholders(&self, l: Language, window: &mut Window, cx: &mut App) {
+        self.url_input.update(cx, |s, cx| {
+            s.set_placeholder(i18n::save_url_placeholder(l), window, cx);
+        });
+        self.base_url_input.update(cx, |s, cx| {
+            s.set_placeholder(i18n::save_base_url_placeholder(l), window, cx);
+        });
+        self.headers_input.update(cx, |s, cx| {
+            s.set_placeholder(i18n::headers_placeholder(l), window, cx);
+        });
+        self.cookies_file_input.update(cx, |s, cx| {
+            s.set_placeholder(i18n::cookies_path_placeholder(l), window, cx);
+        });
+        self.query_input.update(cx, |s, cx| {
+            s.set_placeholder(i18n::save_query_placeholder(l), window, cx);
+        });
+        self.clip_input.update(cx, |s, cx| {
+            s.set_placeholder(i18n::save_clip_placeholder(l), window, cx);
+        });
+        self.manual_keys_input.update(cx, |s, cx| {
+            s.set_placeholder(i18n::save_manual_keys_placeholder(l), window, cx);
+        });
+        if self.loaded.is_none() {
+            self.output_input.update(cx, |s, cx| {
+                s.set_placeholder(i18n::save_output_placeholder_default(l), window, cx);
+            });
+        }
+    }
+
     fn selected_stream_refs(&self) -> Vec<&MediaPlaylist> {
         let Some(loaded) = &self.loaded else {
             return Vec::new();
@@ -450,6 +489,7 @@ impl SaveView {
 
 impl Render for SaveView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let l = lang(cx);
         let content = v_flex()
             .id("save-view-scroll")
             .size_full()
@@ -459,8 +499,8 @@ impl Render for SaveView {
             .p_6()
             .gap_5()
             .child(page_header(
-                "Save Streams",
-                "Load .m3u, .m3u8, or .mpd playlists, pick streams to download, and supply decryption keys when needed.",
+                i18n::save_page_title(l),
+                i18n::save_page_subtitle(l),
                 None,
                 cx,
             ))

@@ -20,7 +20,10 @@ use gpui_kit::{
 };
 
 use super::{DownloadJobSnapshot, DownloadManager, DownloadStatus};
-use crate::widgets::page_header;
+use crate::{
+    i18n::{self, Language, lang},
+    widgets::page_header,
+};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum DownloadFilter {
@@ -53,11 +56,11 @@ impl DownloadFilter {
         }
     }
 
-    fn empty_title(&self) -> &'static str {
+    fn empty_title(&self, l: Language) -> &'static str {
         match self {
-            Self::All => "No downloads yet",
-            Self::Active => "No active downloads",
-            Self::Finished => "No finished downloads",
+            Self::All => i18n::downloads_empty_all(l),
+            Self::Active => i18n::downloads_empty_active(l),
+            Self::Finished => i18n::downloads_empty_finished(l),
         }
     }
 }
@@ -128,7 +131,7 @@ impl DownloadsView {
             cx.open_with_system(&dir);
         } else {
             window.push_notification(
-                Notification::warning("Downloaded file or directory was not found on disk."),
+                Notification::warning(i18n::downloads_target_missing_warning(lang(cx))),
                 cx,
             );
         }
@@ -144,6 +147,7 @@ impl DownloadsView {
             return;
         };
 
+        let l = lang(cx);
         let title = job.title.clone();
         let has_disk_files = job.temp_dir.exists()
             || job.mux_plan.output_path().is_some_and(|p| p.exists())
@@ -151,19 +155,11 @@ impl DownloadsView {
         let can_delete_disk = has_disk_files || job.status.is_active();
         let is_muxed = job.mux_plan.will_mux();
 
-        let description = if !can_delete_disk {
-            format!(
-                "Remove '{title}' from the Downloads list? No downloaded files or directory remain on disk."
-            )
-        } else if is_muxed {
-            format!(
-                "Remove '{title}' from the Downloads list only, or also permanently delete the downloaded file and any temporary directory?"
-            )
-        } else {
-            format!(
-                "Remove '{title}' from the Downloads list only, or also permanently delete the download directory and all related files?"
-            )
-        };
+        let description = i18n::downloads_remove_dialog_desc(l, &title, can_delete_disk, is_muxed);
+        let dialog_title = i18n::downloads_remove_dialog_title(l, &title);
+        let cancel_label = i18n::cancel(l);
+        let remove_list_label = i18n::downloads_remove_from_list(l);
+        let delete_files_label = i18n::downloads_delete_files(l);
 
         let manager = self.download_manager.clone();
         window.open_alert_dialog(cx, move |alert, _, _| {
@@ -173,7 +169,7 @@ impl DownloadsView {
             let title_files = title.clone();
 
             alert
-                .title(format!("Remove \"{title}\"?"))
+                .title(dialog_title.clone())
                 .description(description.clone())
                 .width(px(520.))
                 .on_ok(|_, _, _| false)
@@ -182,7 +178,7 @@ impl DownloadsView {
                         .child(
                             Button::new("dl-del-cancel")
                                 .outline()
-                                .label("Cancel")
+                                .label(cancel_label)
                                 .on_click(|_, window, cx| {
                                     window.close_dialog(cx);
                                 }),
@@ -190,13 +186,14 @@ impl DownloadsView {
                         .child(
                             Button::new("dl-del-list-only")
                                 .outline()
-                                .label("Remove from List")
+                                .label(remove_list_label)
                                 .on_click(move |_, window, cx| {
                                     manager_list.remove_job(job_id, false);
                                     window.close_dialog(cx);
                                     window.push_notification(
-                                        Notification::info(format!(
-                                            "Removed '{title_list}' from list."
+                                        Notification::info(i18n::downloads_removed_from_list(
+                                            lang(cx),
+                                            &title_list,
                                         )),
                                         cx,
                                     );
@@ -205,14 +202,15 @@ impl DownloadsView {
                         .child(
                             Button::new("dl-del-all-files")
                                 .primary()
-                                .label("Delete Directory & Files")
+                                .label(delete_files_label)
                                 .disabled(!can_delete_disk)
                                 .on_click(move |_, window, cx| {
                                     manager_files.remove_job(job_id, true);
                                     window.close_dialog(cx);
                                     window.push_notification(
-                                        Notification::info(format!(
-                                            "Deleted '{title_files}' and all related files."
+                                        Notification::info(i18n::downloads_deleted_files(
+                                            lang(cx),
+                                            &title_files,
                                         )),
                                         cx,
                                     );
@@ -239,13 +237,14 @@ impl DownloadsView {
     }
 
     fn render_toolbar(&self, stats: &ToolbarStats, cx: &mut Context<Self>) -> AnyElement {
+        let l = lang(cx);
         let selected_ix = self.filter_ix.min(2);
         let queue_btn = if !stats.has_active && stats.has_resumable {
             Button::new("dl-resume-all")
                 .ghost()
                 .small()
                 .icon(Icon::new(LucideIcon::Play))
-                .label("Resume All")
+                .label(i18n::downloads_resume_all(l))
                 .on_click(cx.listener(|this, _, _, _| {
                     this.download_manager.resume_all();
                 }))
@@ -254,7 +253,7 @@ impl DownloadsView {
                 .ghost()
                 .small()
                 .icon(Icon::new(LucideIcon::Pause))
-                .label("Pause All")
+                .label(i18n::downloads_pause_all(l))
                 .disabled(!stats.has_active)
                 .on_click(cx.listener(|this, _, _, _| {
                     this.download_manager.pause_all();
@@ -272,7 +271,7 @@ impl DownloadsView {
                     .ghost()
                     .small()
                     .icon(Icon::new(LucideIcon::Trash))
-                    .label("Clear Finished")
+                    .label(i18n::downloads_clear_finished(l))
                     .disabled(!stats.has_completed)
                     .on_click(cx.listener(|this, _, _, _| {
                         this.download_manager.clear_finished();
@@ -288,19 +287,19 @@ impl DownloadsView {
                 cx.notify();
             }))
             .child(Self::filter_tab(
-                "All",
+                i18n::downloads_tab_all(l),
                 self.snapshots.len(),
                 selected_ix == 0,
                 cx,
             ))
             .child(Self::filter_tab(
-                "Active",
+                i18n::downloads_tab_active(l),
                 stats.active_count,
                 selected_ix == 1,
                 cx,
             ))
             .child(Self::filter_tab(
-                "Finished",
+                i18n::downloads_tab_finished(l),
                 stats.finished_count,
                 selected_ix == 2,
                 cx,
@@ -309,11 +308,11 @@ impl DownloadsView {
             .into_any_element()
     }
 
-    fn render_empty_card(filter: DownloadFilter) -> AnyElement {
+    fn render_empty_card(filter: DownloadFilter, l: Language) -> AnyElement {
         let description = if filter == DownloadFilter::All {
-            "Load a playlist in Save Streams or capture a link in Capture to start downloading."
+            i18n::downloads_empty_desc_all(l)
         } else {
-            "Switch filters above to view downloads in other states."
+            i18n::downloads_empty_desc_filtered(l)
         };
 
         GroupBox::new()
@@ -327,7 +326,7 @@ impl DownloadsView {
                                 .with_variant(EmptyMediaVariant::Icon)
                                 .child(Icon::new(LucideIcon::Download)),
                         )
-                        .title(EmptyTitle::new().child(filter.empty_title()))
+                        .title(EmptyTitle::new().child(filter.empty_title(l)))
                         .description(EmptyDescription::new().child(description)),
                 ),
             )
@@ -366,7 +365,7 @@ impl Render for DownloadsView {
                 .min_h_0()
                 .px_6()
                 .pb_6()
-                .child(Self::render_empty_card(empty_filter))
+                .child(Self::render_empty_card(empty_filter, lang(cx)))
                 .into_any_element()
         } else {
             let cards: Vec<AnyElement> = filtered
@@ -398,8 +397,8 @@ impl Render for DownloadsView {
                     .pb_5()
                     .gap_4()
                     .child(page_header(
-                        "Downloads",
-                        "Track active transfers, pause or resume jobs, and inspect per-stream progress.",
+                        i18n::downloads_page_title(lang(cx)),
+                        i18n::downloads_page_subtitle(lang(cx)),
                         None,
                         cx,
                     ))

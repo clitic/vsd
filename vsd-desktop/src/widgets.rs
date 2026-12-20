@@ -20,7 +20,10 @@ use gpui_kit::{
     prelude::FluentBuilder as _,
 };
 
-use crate::settings::{SettingsGlobal, validate_proxy_url};
+use crate::{
+    i18n::{self, lang},
+    settings::{SettingsGlobal, validate_proxy_url},
+};
 
 /// Reusable page header with crisp typographic hierarchy.
 pub fn page_header(
@@ -163,7 +166,7 @@ pub fn paste_clipboard_into_input(
             return true;
         }
     }
-    window.push_notification(Notification::info("Clipboard has no text to paste."), cx);
+    window.push_notification(Notification::info(i18n::clipboard_empty(lang(cx))), cx);
     false
 }
 
@@ -171,6 +174,7 @@ pub fn paste_clipboard_into_input(
 pub fn input_paste_button(
     id: impl Into<SharedString>,
     disabled: bool,
+    cx: &App,
     on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
 ) -> Button {
     let id: SharedString = id.into();
@@ -179,7 +183,7 @@ pub fn input_paste_button(
         .xsmall()
         .tab_stop(false)
         .icon(Icon::new(LucideIcon::ClipboardPaste))
-        .accessibility_label("Paste from clipboard")
+        .accessibility_label(i18n::paste_a11y(lang(cx)))
         .disabled(disabled)
         .on_click(on_click)
 }
@@ -255,7 +259,7 @@ pub fn headers_field(
         .w_full()
         .min_w_0()
         .gap_1()
-        .child(field_label("HTTP Headers", cx))
+        .child(field_label(i18n::http_headers(lang(cx)), cx))
         .child(multiline_textarea(state, false, window, cx))
         .when_some(error, |el, err| {
             el.child(
@@ -317,7 +321,11 @@ pub fn collapsible_section(
             div()
                 .text_xs()
                 .text_color(cx.theme().muted_foreground)
-                .child(if open { "Hide" } else { "Show" }),
+                .child(if open {
+                    i18n::hide(lang(cx))
+                } else {
+                    i18n::show(lang(cx))
+                }),
         );
 
     Collapsible::new()

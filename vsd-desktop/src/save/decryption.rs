@@ -19,6 +19,7 @@ use super::SaveView;
 use crate::{
     app::SaveToLicenseEvent,
     drm::DrmSystem,
+    i18n::{self, lang},
     motion::card_enter,
     settings::SettingsGlobal,
     widgets::{bordered_list, card_title, field_label, multiline_textarea},
@@ -59,6 +60,7 @@ impl SaveView {
             return None;
         }
 
+        let l = lang(cx);
         let settings = &cx.global::<SettingsGlobal>().0;
         let wv_ready = settings.has_widevine_device();
         let pr_ready = settings.has_playready_device();
@@ -72,7 +74,7 @@ impl SaveView {
             .iter()
             .enumerate()
             .map(|(row_idx, k)| {
-                let sys_labels: Vec<&str> = k.systems.iter().map(|s| s.label()).collect();
+                let sys_labels: Vec<&str> = k.systems.iter().map(|s| s.label(l)).collect();
                 let key_ready = ready_key_map.is_some_and(|m| m.contains_key(&k.kid));
                 let copy_kid = k.kid.clone();
                 let preferred_pssh = Self::preferred_pssh_box(&k.pssh_boxes, wv_ready, pr_ready);
@@ -126,10 +128,12 @@ impl SaveView {
                                         .ghost()
                                         .small()
                                         .icon(Icon::new(LucideIcon::KeyRound))
-                                        .accessibility_label(format!(
-                                            "Request {} keys in License page",
-                                            sys.label()
-                                        ))
+                                        .accessibility_label(
+                                            i18n::save_request_keys_in_license_a11y(
+                                                l,
+                                                sys.label(l),
+                                            ),
+                                        )
                                         .on_click(cx.listener(move |_this, _, _window, cx| {
                                             cx.emit(SaveToLicenseEvent {
                                                 pssh_base64: b64.clone(),
@@ -143,13 +147,13 @@ impl SaveView {
                                     .ghost()
                                     .small()
                                     .icon(Icon::new(LucideIcon::Copy))
-                                    .accessibility_label("Copy KID")
+                                    .accessibility_label(i18n::save_copy_kid_a11y(l))
                                     .on_click(move |_, window, cx| {
                                         cx.write_to_clipboard(ClipboardItem::new_string(
                                             copy_kid.clone(),
                                         ));
                                         window.push_notification(
-                                            Notification::info("Copied KID to clipboard."),
+                                            Notification::info(i18n::save_copied_kid(lang(cx))),
                                             cx,
                                         );
                                     }),
@@ -169,14 +173,12 @@ impl SaveView {
                 .w_full()
                 .min_w_0()
                 .gap_3()
-                .child(card_title("Decryption", cx))
+                .child(card_title(i18n::save_decryption_title(l), cx))
                 .when_some(enc.has_unsupported.as_ref(), |el, unsupported| {
                     el.child(
                         Alert::warning(
                             "encrypted-unsupported-alert",
-                            format!(
-                                "Unsupported encryption ({unsupported}). Use 'Download Encrypted' to save raw segments."
-                            ),
+                            i18n::save_unsupported_encryption_alert(l, unsupported),
                         )
                         .with_size(Size::Small),
                     )
@@ -188,7 +190,7 @@ impl SaveView {
                             div()
                                 .text_xs()
                                 .text_color(cx.theme().muted_foreground)
-                                .child("HLS encryption will be decrypted automatically during download."),
+                                .child(i18n::save_hls_auto_decrypt(l)),
                         )
                     },
                 )
@@ -198,7 +200,7 @@ impl SaveView {
                             .w_full()
                             .min_w_0()
                             .gap_1p5()
-                            .child(field_label(format!("Required Key IDs ({kid_count})"), cx))
+                            .child(field_label(i18n::save_required_kids(l, kid_count), cx))
                             .child(bordered_list(kid_rows, cx)),
                     )
                 })
@@ -207,7 +209,7 @@ impl SaveView {
                         div()
                             .text_xs()
                             .text_color(cx.theme().muted_foreground)
-                            .child(format!("Note: {}", enc.probe_errors.join("; "))),
+                            .child(i18n::save_probe_note(l, &enc.probe_errors.join("; "))),
                     )
                 })
                 .when(show_manual_keys, |el| {
@@ -217,7 +219,7 @@ impl SaveView {
                             .min_w_0()
                             .gap_1()
                             .child(field_label(
-                                format!("Decryption Keys ({manual_key_count})"),
+                                i18n::save_decryption_keys(l, manual_key_count),
                                 cx,
                             ))
                             .child(multiline_textarea(
@@ -227,11 +229,9 @@ impl SaveView {
                                 cx,
                             ))
                             .when_some(manual_error, |el, err| {
-                                el.child(
-                                    div()
-                                        .pt_1p5()
-                                        .child(Alert::error("manual-keys-error", err).with_size(Size::Small)),
-                                )
+                                el.child(div().pt_1p5().child(
+                                    Alert::error("manual-keys-error", err).with_size(Size::Small),
+                                ))
                             }),
                     )
                 }),

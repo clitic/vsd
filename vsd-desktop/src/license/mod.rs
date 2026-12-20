@@ -19,6 +19,7 @@ use self::client::{LicenseRequest, LicenseResponse, request_license_keys};
 use crate::{
     downloads::DownloadManager,
     drm::DrmSystem,
+    i18n::{self, Language, lang},
     settings::{SettingsGlobal, format_headers_lines, parse_headers_lines},
     util::{non_empty_string, opt_path_string},
     widgets::{page_header, paste_clipboard_into_input, validated_global_proxy},
@@ -33,6 +34,7 @@ pub struct LicenseView {
     pr_url_input: Entity<InputState>,
     pr_device_input: Entity<InputState>,
     options_open: bool,
+    last_lang: Language,
     headers_input: Entity<TextareaState>,
     headers_error: Option<String>,
 
@@ -53,21 +55,20 @@ impl LicenseView {
         cx: &mut Context<Self>,
     ) -> Self {
         let settings = &cx.global::<SettingsGlobal>().0;
+        let l = settings.language;
         let wv_dev = opt_path_string(settings.widevine_device.as_deref());
         let pr_dev = opt_path_string(settings.playready_device.as_deref());
         let default_headers = format_headers_lines(&settings.headers);
         let headers_error = parse_headers_lines(&default_headers).err();
 
-        let input_source = cx.new(|cx| {
-            InputState::new(window, cx)
-                .placeholder("https://example.com/manifest.mpd, ./init.mp4, or Base64 PSSH")
-        });
+        let input_source = cx
+            .new(|cx| InputState::new(window, cx).placeholder(i18n::license_source_placeholder(l)));
         let wv_url_input = cx.new(|cx| {
             InputState::new(window, cx).placeholder("https://license.example.com/widevine")
         });
         let wv_device_input = cx.new(|cx| {
             InputState::new(window, cx)
-                .placeholder("Path to .wvd file")
+                .placeholder(i18n::license_wv_device_placeholder(l))
                 .default_value(wv_dev)
         });
         let pr_url_input = cx.new(|cx| {
@@ -75,13 +76,13 @@ impl LicenseView {
         });
         let pr_device_input = cx.new(|cx| {
             InputState::new(window, cx)
-                .placeholder("Path to .prd file")
+                .placeholder(i18n::license_pr_device_placeholder(l))
                 .default_value(pr_dev)
         });
         let headers_input = cx.new(|cx| {
             TextareaState::new(window, cx)
                 .rows(3)
-                .placeholder("Key: Value (one per line)")
+                .placeholder(i18n::headers_placeholder(l))
                 .default_value(default_headers)
         });
 
@@ -105,6 +106,34 @@ impl LicenseView {
             },
         );
 
+        let sub_settings = cx.observe_global_in::<SettingsGlobal>(window, |this, window, cx| {
+            let current_lang = cx.global::<SettingsGlobal>().0.language;
+            if this.last_lang != current_lang {
+                this.last_lang = current_lang;
+                this.input_source.update(cx, |s, cx| {
+                    s.set_placeholder(i18n::license_source_placeholder(current_lang), window, cx);
+                });
+                this.wv_device_input.update(cx, |s, cx| {
+                    s.set_placeholder(
+                        i18n::license_wv_device_placeholder(current_lang),
+                        window,
+                        cx,
+                    );
+                });
+                this.pr_device_input.update(cx, |s, cx| {
+                    s.set_placeholder(
+                        i18n::license_pr_device_placeholder(current_lang),
+                        window,
+                        cx,
+                    );
+                });
+                this.headers_input.update(cx, |s, cx| {
+                    s.set_placeholder(i18n::headers_placeholder(current_lang), window, cx);
+                });
+                cx.notify();
+            }
+        });
+
         Self {
             download_manager,
             input_source,
@@ -113,6 +142,7 @@ impl LicenseView {
             pr_url_input,
             pr_device_input,
             options_open: false,
+            last_lang: l,
             headers_input,
             headers_error,
             enable_widevine: true,
@@ -120,7 +150,7 @@ impl LicenseView {
             requesting: false,
             error_message: None,
             last_response: None,
-            _subscriptions: vec![sub_input, sub_headers],
+            _subscriptions: vec![sub_input, sub_headers, sub_settings],
         }
     }
 
@@ -192,8 +222,7 @@ impl LicenseView {
 
         let input_raw = self.input_source.read(cx).value().trim().to_string();
         if input_raw.is_empty() {
-            self.error_message =
-                Some("Provide a playlist URL, local init.mp4 path, or Base64 PSSH.".to_string());
+            self.error_message = Some(i18n::license_err_empty_input(lang(cx)).to_string());
             cx.notify();
             return;
         }
@@ -285,8 +314,8 @@ impl Render for LicenseView {
             .p_6()
             .gap_5()
             .child(page_header(
-                "License & Keys",
-                "Request Widevine and PlayReady decryption keys from playlists, init segments, or Base64 PSSH.",
+                i18n::license_title(lang(cx)),
+                i18n::license_subtitle(lang(cx)),
                 None,
                 cx,
             ))

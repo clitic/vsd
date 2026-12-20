@@ -13,6 +13,7 @@ use gpui_kit::{
 };
 
 use super::browser::count_netscape_cookies_in_file;
+use crate::i18n::{self, lang};
 
 /// Tracks an attached Netscape cookies file, its parsed cookie count, and
 /// synchronization with global Settings defaults while preserving manual edits.
@@ -63,6 +64,7 @@ pub(super) fn render_cookies_badge(
     selection: &CookiesFileSelection,
     clear_btn_id: impl Into<SharedString>,
     disabled: bool,
+    cx: &App,
     on_clear: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
 ) -> Option<AnyElement> {
     let path = selection.path.as_ref()?;
@@ -74,12 +76,13 @@ pub(super) fn render_cookies_badge(
         );
     }
 
+    let l = lang(cx);
     let clear_id: SharedString = clear_btn_id.into();
     let clear_btn = Button::new(clear_id)
         .ghost()
         .xsmall()
         .icon(Icon::new(LucideIcon::Trash))
-        .accessibility_label("Remove attached cookies")
+        .accessibility_label(i18n::capture_remove_cookies_a11y(l))
         .disabled(disabled)
         .on_click(on_clear);
 
@@ -88,16 +91,13 @@ pub(super) fn render_cookies_badge(
         .map(|n| n.to_string_lossy().to_string())
         .unwrap_or_else(|| path.display().to_string());
     let tag = match &selection.status {
-        Some(Ok(count)) => {
-            let noun = if *count == 1 { "cookie" } else { "cookies" };
-            Tag::primary()
-                .small()
-                .child(format!("Attached {count} {noun} from {file_name}"))
-        }
+        Some(Ok(count)) => Tag::primary()
+            .small()
+            .child(i18n::capture_attached_cookies_count(l, *count, &file_name)),
         Some(Err(_)) => unreachable!(),
         None => Tag::primary()
             .small()
-            .child(format!("Attached cookies from {file_name}")),
+            .child(i18n::capture_attached_cookies(l, &file_name)),
     };
     Some(
         h_flex()
@@ -113,14 +113,16 @@ pub(super) fn render_cookies_badge(
 pub(super) fn load_cookies_button(
     id: impl Into<SharedString>,
     disabled: bool,
+    cx: &App,
     on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
 ) -> Button {
+    let l = lang(cx);
     let id: SharedString = id.into();
     Button::new(id)
         .outline()
         .icon(Icon::new(LucideIcon::Cookie))
-        .label("Load Cookies")
-        .accessibility_label("Attach Netscape cookies file")
+        .label(i18n::capture_load_cookies(l))
+        .accessibility_label(i18n::capture_load_cookies_a11y(l))
         .disabled(disabled)
         .on_click(on_click)
 }
