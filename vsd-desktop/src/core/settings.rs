@@ -6,7 +6,19 @@ use std::{
 use serde::{Deserialize, Serialize};
 
 use super::{atomic_write_json, http::validate_proxy_url, non_empty_path};
-use crate::i18n::Language;
+
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
+pub enum Language {
+    #[default]
+    #[serde(rename = "en")]
+    En,
+    #[serde(rename = "zh-CN")]
+    ZhCn,
+}
+
+impl Language {
+    pub const ALL: [Language; 2] = [Self::En, Self::ZhCn];
+}
 
 pub const MIN_THREADS: u8 = 1;
 pub const MAX_THREADS: u8 = 16;

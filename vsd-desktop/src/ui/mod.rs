@@ -2,6 +2,7 @@ pub mod about;
 pub mod app;
 pub mod capture;
 pub mod downloads;
+mod i18n;
 pub mod license;
 pub mod save;
 pub mod settings;
@@ -33,12 +34,10 @@ use gpui_kit::{
     px,
 };
 
-use crate::{
-    core::{
-        http::parse_headers_lines,
-        settings::{AppSettings, save_settings},
-    },
-    i18n::{self, Language},
+use self::i18n::Language;
+use crate::core::{
+    http::parse_headers_lines,
+    settings::{AppSettings, save_settings},
 };
 
 /// Application settings stored in GPUI global state so views and the Settings

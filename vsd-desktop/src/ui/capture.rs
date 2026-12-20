@@ -24,19 +24,16 @@ use vsd::tokio::{runtime::Runtime, sync::mpsc};
 
 use super::{
     SettingsGlobal, active_language, bordered_list, card_enter, card_title, col, copy_button,
-    error_alert, icon_button, input_paste_button, list_row, new_input, page_header,
+    error_alert, i18n, icon_button, input_paste_button, list_row, new_input, page_header,
     paste_clipboard_into_input, pick_path, row,
 };
-use crate::{
-    core::{
-        capture::{
-            CaptureEvent, CaptureOptions, CaptureSessionHandle, CapturedRequest,
-            DEFAULT_CAPTURE_EXTENSIONS, count_netscape_cookies_in_file, start_capture_session,
-            upsert_captured_request,
-        },
-        non_empty_str,
+use crate::core::{
+    capture::{
+        CaptureEvent, CaptureOptions, CaptureSessionHandle, CapturedRequest,
+        DEFAULT_CAPTURE_EXTENSIONS, count_netscape_cookies_in_file, start_capture_session,
+        upsert_captured_request,
     },
-    i18n,
+    non_empty_str,
 };
 
 #[derive(Debug, Clone)]

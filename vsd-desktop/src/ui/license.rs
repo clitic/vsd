@@ -21,18 +21,16 @@ use vsd::tokio::{runtime::Runtime, sync::oneshot};
 
 use super::{
     SettingsGlobal, active_language, bordered_list, card_enter, card_title, col,
-    collapsible_section, copy_button, error_alert, headers_field, input_paste_button,
-    labeled_field, mono_entry_row, new_input, parse_headers_or_focus, paste_clipboard_into_input,
-    pick_into_input, row, scroll_page, sync_placeholders, warn_alert,
-};
-use crate::{
-    core::{
-        drm::{DrmSystem, format_key_pairs},
-        http::{format_headers_lines, parse_headers_lines},
-        license::{LicenseRequest, LicenseResponse, request_license_keys},
-        non_empty_string, opt_path_string,
-    },
+    collapsible_section, copy_button, error_alert, headers_field,
     i18n::{self, Language},
+    input_paste_button, labeled_field, mono_entry_row, new_input, parse_headers_or_focus,
+    paste_clipboard_into_input, pick_into_input, row, scroll_page, sync_placeholders, warn_alert,
+};
+use crate::core::{
+    drm::{DrmSystem, format_key_pairs},
+    http::{format_headers_lines, parse_headers_lines},
+    license::{LicenseRequest, LicenseResponse, request_license_keys},
+    non_empty_string, opt_path_string,
 };
 
 pub struct LicenseView {
@@ -480,7 +478,7 @@ impl LicenseView {
             .map(|(ix, k)| {
                 render_entry_row(
                     ix,
-                    k.system.label(l),
+                    i18n::drm_system_label(k.system, l),
                     format!("{}:{}", k.kid, k.key),
                     true,
                     cx,
@@ -491,7 +489,9 @@ impl LicenseView {
             .pssh_boxes
             .iter()
             .enumerate()
-            .map(|(ix, (sys, b64))| render_entry_row(ix, sys.label(l), b64.clone(), false, cx))
+            .map(|(ix, (sys, b64))| {
+                render_entry_row(ix, i18n::drm_system_label(*sys, l), b64.clone(), false, cx)
+            })
             .collect();
 
         let box_el = GroupBox::new().id("lic-results-group").fill().child(

@@ -10,8 +10,6 @@ use vsd::{
     },
 };
 
-use crate::i18n::{self, Language};
-
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum DrmSystem {
     Widevine,
@@ -21,15 +19,6 @@ pub enum DrmSystem {
 }
 
 impl DrmSystem {
-    pub fn label(self, l: Language) -> &'static str {
-        match self {
-            Self::Widevine => "Widevine",
-            Self::PlayReady => "PlayReady",
-            Self::Common => "Common",
-            Self::Other => i18n::common::drm_other(l),
-        }
-    }
-
     fn sort_rank(self) -> u8 {
         match self {
             Self::Widevine => 0,

@@ -1,23 +1,44 @@
-use serde::{Deserialize, Serialize};
+use vsd::playlist::MediaType;
 
-#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
-pub enum Language {
-    #[default]
-    #[serde(rename = "en")]
-    En,
-    #[serde(rename = "zh-CN")]
-    ZhCn,
+pub use crate::core::settings::Language;
+use crate::core::{downloads::DownloadStatus, drm::DrmSystem};
+
+pub fn language_name(l: Language) -> &'static str {
+    match l {
+        Language::En => "English",
+        Language::ZhCn => "简体中文",
+    }
 }
 
-impl Language {
-    pub const ALL: [Language; 2] = [Self::En, Self::ZhCn];
-
-    pub fn display_name(self) -> &'static str {
-        match self {
-            Self::En => "English",
-            Self::ZhCn => "简体中文",
-        }
+pub fn drm_system_label(sys: DrmSystem, l: Language) -> &'static str {
+    match sys {
+        DrmSystem::Widevine => "Widevine",
+        DrmSystem::PlayReady => "PlayReady",
+        DrmSystem::Common => "Common",
+        DrmSystem::Other => common::drm_other(l),
     }
+}
+
+pub fn download_status_label(status: DownloadStatus, l: Language) -> &'static str {
+    match status {
+        DownloadStatus::Queued => downloads::status_queued(l),
+        DownloadStatus::Downloading => downloads::status_downloading(l),
+        DownloadStatus::Pausing => downloads::status_pausing(l),
+        DownloadStatus::Paused => downloads::status_paused(l),
+        DownloadStatus::Muxing => downloads::status_muxing(l),
+        DownloadStatus::Completed => downloads::status_completed(l),
+        DownloadStatus::Failed => downloads::status_failed(l),
+    }
+}
+
+pub fn format_media_group(l: Language, media_type: &MediaType, count: usize) -> String {
+    let label = match media_type {
+        MediaType::Video => save::media_video(l),
+        MediaType::Audio => save::media_audio(l),
+        MediaType::Subtitles => save::media_subtitles(l),
+        MediaType::Undefined => save::media_other(l),
+    };
+    format!("{label} ({count})")
 }
 
 #[inline]

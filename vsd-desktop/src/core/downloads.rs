@@ -36,7 +36,6 @@ use super::{
         MIN_THREADS, data_dir_path, resolve_ffmpeg_path,
     },
 };
-use crate::i18n::{self, Language};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub enum DownloadStatus {
@@ -50,18 +49,6 @@ pub enum DownloadStatus {
 }
 
 impl DownloadStatus {
-    pub fn label(self, l: Language) -> &'static str {
-        match self {
-            Self::Queued => i18n::downloads::status_queued(l),
-            Self::Downloading => i18n::downloads::status_downloading(l),
-            Self::Pausing => i18n::downloads::status_pausing(l),
-            Self::Paused => i18n::downloads::status_paused(l),
-            Self::Muxing => i18n::downloads::status_muxing(l),
-            Self::Completed => i18n::downloads::status_completed(l),
-            Self::Failed => i18n::downloads::status_failed(l),
-        }
-    }
-
     pub fn is_active(self) -> bool {
         matches!(
             self,

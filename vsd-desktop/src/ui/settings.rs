@@ -20,20 +20,18 @@ use gpui_kit::{
 };
 
 use super::{
-    SettingsGlobal, active_language, error_alert, grouped_card, multiline_textarea, new_input,
-    pick_path, row, scroll_page, sync_placeholders, update_and_save_settings,
-};
-use crate::{
-    core::{
-        http::{format_headers_lines, parse_headers_lines},
-        non_empty_path, opt_path_string,
-        settings::{
-            AppSettings, MAX_CONCURRENT_DOWNLOADS, MAX_RETRIES, MAX_THREADS,
-            MIN_CONCURRENT_DOWNLOADS, MIN_RETRIES, MIN_THREADS, data_dir_path,
-            default_download_dir,
-        },
-    },
+    SettingsGlobal, active_language, error_alert, grouped_card,
     i18n::{self, Language},
+    multiline_textarea, new_input, pick_path, row, scroll_page, sync_placeholders,
+    update_and_save_settings,
+};
+use crate::core::{
+    http::{format_headers_lines, parse_headers_lines},
+    non_empty_path, opt_path_string,
+    settings::{
+        AppSettings, MAX_CONCURRENT_DOWNLOADS, MAX_RETRIES, MAX_THREADS, MIN_CONCURRENT_DOWNLOADS,
+        MIN_RETRIES, MIN_THREADS, data_dir_path, default_download_dir,
+    },
 };
 
 const NO_AFTER: Option<fn(&mut App)> = None;
@@ -389,14 +387,14 @@ impl SettingsView {
                     .outline()
                     .small()
                     .w_full()
-                    .label(l.display_name())
+                    .label(i18n::language_name(l))
                     .dropdown_caret(true)
                     .accessibility_label(i18n::settings::language_title(l))
                     .dropdown_menu(move |mut menu, _, _| {
                         menu = menu.min_w(px(160.)).check_side(Side::Right);
                         for opt in Language::ALL {
                             menu = menu.item(
-                                PopupMenuItem::new(opt.display_name())
+                                PopupMenuItem::new(i18n::language_name(opt))
                                     .checked(opt == l)
                                     .on_click(move |_, _, cx| {
                                         let _ = update_and_save_settings(cx, |s| s.language = opt);

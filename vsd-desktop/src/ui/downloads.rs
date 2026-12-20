@@ -27,17 +27,16 @@ use vsd::{playlist::MediaType, progress::Eta};
 
 use super::{
     active_language, bordered_list, card_enter, col, collapsible_section, ellipsis_div,
-    error_alert, icon_button, list_row, page_header, row,
-};
-use crate::{
-    core::{
-        downloads::{
-            DownloadJobSnapshot, DownloadManager, DownloadStatus, StreamDownloadStatus,
-            StreamProgressSnapshot,
-        },
-        format_bytes, split_hms,
-    },
+    error_alert,
     i18n::{self, Language},
+    icon_button, list_row, page_header, row,
+};
+use crate::core::{
+    downloads::{
+        DownloadJobSnapshot, DownloadManager, DownloadStatus, StreamDownloadStatus,
+        StreamProgressSnapshot,
+    },
+    format_bytes, split_hms,
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -613,7 +612,7 @@ impl DownloadsView {
                             .font_medium()
                             .text_color(fg.opacity(0.9))
                             .child(if muxing {
-                                DownloadStatus::Muxing.label(l).to_owned()
+                                i18n::download_status_label(DownloadStatus::Muxing, l).to_owned()
                             } else {
                                 format!("{:.1}%", job.overall_percent)
                             }),
@@ -674,9 +673,11 @@ impl DownloadsView {
                             )
                             .when(job.status == DownloadStatus::Queued, |el| {
                                 el.child(
-                                    div()
-                                        .flex_shrink_0()
-                                        .child(Tag::secondary().small().child(job.status.label(l))),
+                                    div().flex_shrink_0().child(
+                                        Tag::secondary()
+                                            .small()
+                                            .child(i18n::download_status_label(job.status, l)),
+                                    ),
                                 )
                             }),
                     )

@@ -33,33 +33,30 @@ use vsd::{
 
 use super::{
     SettingsGlobal, active_language, bordered_list, card_enter, card_title, col,
-    collapsible_section, copy_button, error_alert, field_label, headers_field, icon_button,
-    input_paste_button, labeled_field, mono_entry_row, new_input, parse_headers_or_focus,
-    paste_clipboard_into_input, pick_into_input, pick_path, row, scroll_page, sync_placeholders,
-    textarea_field, warn_alert,
-};
-use crate::{
-    core::{
-        STREAM_TYPE_ORDER,
-        capture::count_netscape_cookies,
-        downloads::{DownloadJobRequest, DownloadManager, StartJobError},
-        drm::{
-            DrmSystem, EncryptionSummary, StreamEncryptionInfo, can_start_decrypted_download,
-            parse_keys_str, summarize_selected_encryption,
-        },
-        format_media_group,
-        http::{format_headers_lines, merge_headers, parse_headers_lines},
-        muxer::{
-            MuxPlan, compute_selection_hash, default_container_ext, evaluate_mux_plan,
-            format_download_target, validate_custom_output_filename,
-        },
-        non_empty_string, opt_path_string,
-        playlist::{
-            LoadedPlaylist, ParsePlaylistRequest, StreamSummary, format_duration_hms,
-            parse_and_inspect_playlist, select_default_streams, summarize_stream,
-        },
-    },
+    collapsible_section, copy_button, error_alert, field_label, headers_field,
     i18n::{self, Language},
+    icon_button, input_paste_button, labeled_field, mono_entry_row, new_input,
+    parse_headers_or_focus, paste_clipboard_into_input, pick_into_input, pick_path, row,
+    scroll_page, sync_placeholders, textarea_field, warn_alert,
+};
+use crate::core::{
+    STREAM_TYPE_ORDER,
+    capture::count_netscape_cookies,
+    downloads::{DownloadJobRequest, DownloadManager, StartJobError},
+    drm::{
+        DrmSystem, EncryptionSummary, StreamEncryptionInfo, can_start_decrypted_download,
+        parse_keys_str, summarize_selected_encryption,
+    },
+    http::{format_headers_lines, merge_headers, parse_headers_lines},
+    muxer::{
+        MuxPlan, compute_selection_hash, default_container_ext, evaluate_mux_plan,
+        format_download_target, validate_custom_output_filename,
+    },
+    non_empty_string, opt_path_string,
+    playlist::{
+        LoadedPlaylist, ParsePlaylistRequest, StreamSummary, format_duration_hms,
+        parse_and_inspect_playlist, select_default_streams, summarize_stream,
+    },
 };
 
 const COL_PRIMARY: Option<f32> = Some(92.0);
@@ -1037,7 +1034,7 @@ impl SaveView {
                         .w_full()
                         .min_w_0()
                         .gap_1p5()
-                        .child(field_label(format_media_group(l, mt, count), cx))
+                        .child(field_label(i18n::format_media_group(l, mt, count), cx))
                         .child(bordered_list(rows, cx))
                         .into_any_element(),
                 )
@@ -1250,7 +1247,11 @@ impl SaveView {
             .iter()
             .enumerate()
             .map(|(ix, k)| {
-                let sys_labels: Vec<&str> = k.systems.iter().map(|sys| sys.label(l)).collect();
+                let sys_labels: Vec<&str> = k
+                    .systems
+                    .iter()
+                    .map(|sys| i18n::drm_system_label(*sys, l))
+                    .collect();
                 let ready = key_map.is_some_and(|m| m.contains_key(&k.kid));
                 let tag = (!sys_labels.is_empty())
                     .then(|| (SharedString::from(sys_labels.join(" + ")), ready));
@@ -1263,7 +1264,10 @@ impl SaveView {
                             icon_button(
                                 SharedString::from(format!("req-kid-{}", k.kid)),
                                 LucideIcon::KeyRound,
-                                i18n::save::request_keys_in_license_a11y(l, sys.label(l)),
+                                i18n::save::request_keys_in_license_a11y(
+                                    l,
+                                    i18n::drm_system_label(sys, l),
+                                ),
                             )
                             .on_click(cx.listener(
                                 move |_, _, _, cx| {

@@ -27,17 +27,15 @@ use super::{
     active_language,
     capture::{CaptureToSaveEvent, CaptureView},
     downloads::DownloadsView,
+    i18n::{self, Language},
     license::LicenseView,
     page_enter,
     save::{DownloadQueuedEvent, SaveToLicenseEvent, SaveView},
     settings::SettingsView,
 };
-use crate::{
-    core::{
-        downloads::{DownloadManager, DownloadManagerEvent, DownloadStatus},
-        format_bytes,
-    },
-    i18n::{self, Language},
+use crate::core::{
+    downloads::{DownloadManager, DownloadManagerEvent, DownloadStatus},
+    format_bytes,
 };
 
 /// Top-level workspace sections shown in the primary sidebar.

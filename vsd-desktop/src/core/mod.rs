@@ -15,8 +15,6 @@ use std::{
 use serde::Serialize;
 use vsd::playlist::{MediaPlaylist, MediaType};
 
-use crate::i18n::{self, Language};
-
 pub const STREAM_TYPE_ORDER: [MediaType; 4] = [
     MediaType::Video,
     MediaType::Audio,
@@ -75,16 +73,6 @@ pub fn atomic_write_json<T: Serialize + ?Sized>(path: &Path, value: &T) -> Resul
         let _ = fs::remove_file(&tmp);
     }
     fs::write(path, json).map_err(|e| format!("Failed to write '{}': {e}", path.display()))
-}
-
-pub fn format_media_group(l: Language, media_type: &MediaType, count: usize) -> String {
-    let label = match media_type {
-        MediaType::Video => i18n::save::media_video(l),
-        MediaType::Audio => i18n::save::media_audio(l),
-        MediaType::Subtitles => i18n::save::media_subtitles(l),
-        MediaType::Undefined => i18n::save::media_other(l),
-    };
-    format!("{label} ({count})")
 }
 
 pub fn fmt_bandwidth_kbps(bw: Option<u64>) -> Option<String> {
