@@ -17,7 +17,6 @@ use gpui_kit::{
         v_flex,
     },
     div,
-    prelude::FluentBuilder as _,
     px,
 };
 
@@ -242,54 +241,44 @@ impl DownloadsView {
 
     fn render_toolbar(&self, stats: &ToolbarStats, cx: &mut Context<Self>) -> AnyElement {
         let selected_ix = self.filter_ix.min(2);
-        let has_queue_actions = stats.has_active || stats.has_resumable;
-        let has_any_actions = has_queue_actions || stats.has_completed;
+        let queue_btn = if !stats.has_active && stats.has_resumable {
+            Button::new("dl-resume-all")
+                .ghost()
+                .small()
+                .icon(Icon::new(LucideIcon::Play))
+                .label("Resume All")
+                .on_click(cx.listener(|this, _, _, _| {
+                    this.download_manager.resume_all();
+                }))
+        } else {
+            Button::new("dl-pause-all")
+                .ghost()
+                .small()
+                .icon(Icon::new(LucideIcon::Pause))
+                .label("Pause All")
+                .disabled(!stats.has_active)
+                .on_click(cx.listener(|this, _, _, _| {
+                    this.download_manager.pause_all();
+                }))
+        };
 
-        let actions = has_any_actions.then(|| {
-            h_flex()
-                .flex_shrink_0()
-                .items_center()
-                .gap_1()
-                .when(stats.has_active, |el| {
-                    el.child(
-                        Button::new("dl-pause-all")
-                            .ghost()
-                            .small()
-                            .icon(Icon::new(LucideIcon::Pause))
-                            .label("Pause All")
-                            .on_click(cx.listener(|this, _, _, _| {
-                                this.download_manager.pause_all();
-                            })),
-                    )
-                })
-                .when(stats.has_resumable, |el| {
-                    el.child(
-                        Button::new("dl-resume-all")
-                            .ghost()
-                            .small()
-                            .icon(Icon::new(LucideIcon::Play))
-                            .label("Resume All")
-                            .on_click(cx.listener(|this, _, _, _| {
-                                this.download_manager.resume_all();
-                            })),
-                    )
-                })
-                .when(has_queue_actions && stats.has_completed, |el| {
-                    el.child(div().mx_1().w(px(1.)).h_3p5().bg(cx.theme().border))
-                })
-                .when(stats.has_completed, |el| {
-                    el.child(
-                        Button::new("dl-clear-finished")
-                            .ghost()
-                            .small()
-                            .icon(Icon::new(LucideIcon::Trash))
-                            .label("Clear Finished")
-                            .on_click(cx.listener(|this, _, _, _| {
-                                this.download_manager.clear_finished();
-                            })),
-                    )
-                })
-        });
+        let actions = h_flex()
+            .flex_shrink_0()
+            .items_center()
+            .gap_1()
+            .child(queue_btn)
+            .child(div().mx_1().w(px(1.)).h_3p5().bg(cx.theme().border))
+            .child(
+                Button::new("dl-clear-finished")
+                    .ghost()
+                    .small()
+                    .icon(Icon::new(LucideIcon::Trash))
+                    .label("Clear Finished")
+                    .disabled(!stats.has_completed)
+                    .on_click(cx.listener(|this, _, _, _| {
+                        this.download_manager.clear_finished();
+                    })),
+            );
 
         TabBar::new("downloads-filter-tabs")
             .underline()
@@ -317,7 +306,7 @@ impl DownloadsView {
                 selected_ix == 2,
                 cx,
             ))
-            .when_some(actions, |bar, el| bar.suffix(el))
+            .suffix(actions)
             .into_any_element()
     }
 
@@ -366,23 +355,19 @@ impl Render for DownloadsView {
             }
         }
 
-        let body = if self.snapshots.is_empty() {
+        let body = if filtered.is_empty() {
+            let empty_filter = if self.snapshots.is_empty() {
+                DownloadFilter::All
+            } else {
+                filter
+            };
             div()
                 .w_full()
                 .flex_1()
                 .min_h_0()
                 .px_6()
                 .pb_6()
-                .child(Self::render_empty_card(DownloadFilter::All))
-                .into_any_element()
-        } else if filtered.is_empty() {
-            div()
-                .w_full()
-                .flex_1()
-                .min_h_0()
-                .px_6()
-                .pb_6()
-                .child(Self::render_empty_card(filter))
+                .child(Self::render_empty_card(empty_filter))
                 .into_any_element()
         } else {
             let cards: Vec<AnyElement> = filtered
@@ -419,9 +404,7 @@ impl Render for DownloadsView {
                         None,
                         cx,
                     ))
-                    .when(!self.snapshots.is_empty(), |el| {
-                        el.child(self.render_toolbar(&stats, cx))
-                    }),
+                    .child(self.render_toolbar(&stats, cx)),
             )
             .child(body)
     }
