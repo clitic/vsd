@@ -2,7 +2,7 @@ mod actions;
 mod decryption;
 mod output;
 mod playlist;
-mod source_card;
+mod source;
 mod streams;
 
 pub use playlist::format_stream_label;
