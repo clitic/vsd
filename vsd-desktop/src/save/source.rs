@@ -2,7 +2,7 @@ use gpui_kit::{
     AnyElement, Context, IntoElement, ParentElement, Styled, Window,
     assets::IconName as LucideIcon,
     component::{
-        Disableable as _, Icon, Sizable as _,
+        Disableable as _, Icon, Sizable as _, Size,
         alert::Alert,
         button::{Button, ButtonVariants as _},
         group_box::{GroupBox, GroupBoxVariants as _},
@@ -17,14 +17,17 @@ use gpui_kit::{
 
 use super::SaveView;
 use crate::{
-    i18n::{self, lang},
-    settings::{SettingsGlobal, format_headers_lines, parse_headers_lines},
-    widgets::{collapsible_section, field_label, headers_field, input_paste_button},
+    core::{
+        http::{format_headers_lines, parse_headers_lines},
+        settings::{SettingsGlobal, active_language},
+    },
+    i18n,
+    ui::widgets::{collapsible_section, headers_field, input_paste_button, labeled_field},
 };
 
 impl SaveView {
     pub(super) fn render_source_card(&self, window: &Window, cx: &mut Context<Self>) -> AnyElement {
-        let l = lang(cx);
+        let l = active_language(cx);
         let has_capture_cookies = self.attached_cookies_netscape.is_some();
         let has_capture_headers = self.attached_headers_count > 0;
         let attached_badge = (has_capture_cookies || has_capture_headers).then(|| {
@@ -36,14 +39,14 @@ impl SaveView {
                     el.child(
                         Tag::primary()
                             .small()
-                            .child(i18n::save_attached_headers(l, self.attached_headers_count)),
+                            .child(i18n::save::attached_headers(l, self.attached_headers_count)),
                     )
                 })
                 .when_some(self.attached_cookies_netscape.as_ref(), |el, (_, count)| {
                     el.child(
                         Tag::primary()
                             .small()
-                            .child(i18n::save_attached_browser_cookies(l, *count)),
+                            .child(i18n::save::attached_browser_cookies(l, *count)),
                     )
                 })
                 .child(
@@ -51,7 +54,7 @@ impl SaveView {
                         .ghost()
                         .xsmall()
                         .icon(Icon::new(LucideIcon::Trash))
-                        .accessibility_label(i18n::save_clear_attached_a11y(l))
+                        .accessibility_label(i18n::save::clear_attached_a11y(l))
                         .on_click(cx.listener(|this, _, window, cx| {
                             this.attached_headers_count = 0;
                             this.attached_cookies_netscape = None;
@@ -84,62 +87,44 @@ impl SaveView {
                 h_flex()
                     .gap_3()
                     .items_start()
-                    .child(
-                        v_flex()
-                            .flex_1()
-                            .min_w_0()
-                            .gap_1()
-                            .child(field_label(i18n::save_base_url_label(l), cx))
-                            .child(Input::new(&self.base_url_input).cleanable(true).small()),
-                    )
-                    .child(
-                        v_flex()
-                            .flex_1()
-                            .min_w_0()
-                            .gap_1()
-                            .child(field_label(i18n::save_clip_range_label(l), cx))
-                            .child(Input::new(&self.clip_input).cleanable(true).small()),
-                    ),
+                    .child(labeled_field(
+                        i18n::save::base_url_label(l),
+                        Input::new(&self.base_url_input).cleanable(true).small(),
+                        cx,
+                    ))
+                    .child(labeled_field(
+                        i18n::save::clip_range_label(l),
+                        Input::new(&self.clip_input).cleanable(true).small(),
+                        cx,
+                    )),
             )
             .child(
                 h_flex()
                     .gap_3()
                     .items_start()
-                    .child(
-                        v_flex()
-                            .flex_1()
-                            .min_w_0()
-                            .gap_1()
-                            .child(field_label(i18n::save_query_params_label(l), cx))
-                            .child(Input::new(&self.query_input).cleanable(true).small()),
-                    )
-                    .child(
-                        v_flex()
-                            .flex_1()
-                            .min_w_0()
-                            .gap_1()
-                            .child(field_label(i18n::cookies_file(l), cx))
+                    .child(labeled_field(
+                        i18n::save::query_params_label(l),
+                        Input::new(&self.query_input).cleanable(true).small(),
+                        cx,
+                    ))
+                    .child(labeled_field(
+                        i18n::common::cookies_file(l),
+                        h_flex()
+                            .gap_2()
+                            .child(div().flex_1().min_w_0().child(
+                                Input::new(&self.cookies_file_input).cleanable(true).small(),
+                            ))
                             .child(
-                                h_flex()
-                                    .gap_2()
-                                    .child(
-                                        div().flex_1().min_w_0().child(
-                                            Input::new(&self.cookies_file_input)
-                                                .cleanable(true)
-                                                .small(),
-                                        ),
-                                    )
-                                    .child(
-                                        Button::new("save-browse-cookies")
-                                            .outline()
-                                            .small()
-                                            .label(i18n::browse(l))
-                                            .on_click(cx.listener(|this, _, window, cx| {
-                                                this.browse_cookies_file(window, cx);
-                                            })),
-                                    ),
+                                Button::new("save-browse-cookies")
+                                    .outline()
+                                    .small()
+                                    .label(i18n::common::browse(l))
+                                    .on_click(cx.listener(|this, _, window, cx| {
+                                        this.browse_cookies_file(window, cx);
+                                    })),
                             ),
-                    ),
+                        cx,
+                    )),
             )
             .child(headers_field(
                 &self.headers_input,
@@ -151,7 +136,7 @@ impl SaveView {
             .into_any_element();
 
         let options_section = collapsible_section(
-            i18n::extra_options(l),
+            i18n::common::extra_options(l),
             "save-options-toggle",
             "save-options-collapsible",
             self.options_open,
@@ -184,7 +169,7 @@ impl SaveView {
                                 Button::new("browse-playlist")
                                     .outline()
                                     .icon(Icon::new(LucideIcon::FolderOpen))
-                                    .label(i18n::browse(l))
+                                    .label(i18n::common::browse(l))
                                     .on_click(cx.listener(|this, _, window, cx| {
                                         this.browse_playlist_file(window, cx);
                                     })),
@@ -194,9 +179,9 @@ impl SaveView {
                                     .primary()
                                     .icon(Icon::new(LucideIcon::Search))
                                     .label(if self.loading_playlist {
-                                        i18n::save_loading_streams(l)
+                                        i18n::save::loading_streams(l)
                                     } else {
-                                        i18n::save_load_streams(l)
+                                        i18n::save::load_streams(l)
                                     })
                                     .loading(self.loading_playlist)
                                     .disabled(self.loading_playlist || headers_error.is_some())
@@ -208,8 +193,7 @@ impl SaveView {
                     .when_some(attached_badge, |this, badge| this.child(badge))
                     .when_some(self.load_error.as_ref(), |this, err| {
                         this.child(
-                            Alert::error("save-load-error", err.clone())
-                                .with_size(gpui_kit::component::Size::Small),
+                            Alert::error("save-load-error", err.clone()).with_size(Size::Small),
                         )
                     })
                     .child(options_section),

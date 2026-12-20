@@ -1,8 +1,9 @@
 use std::{
     collections::HashMap,
-    path::Path,
+    path::{Path, PathBuf},
     sync::{Arc, Mutex},
 };
+
 use vsd::{
     playlist::MediaPlaylist,
     tokio::{self, runtime::Runtime, sync::mpsc},
@@ -19,10 +20,10 @@ use super::{
         schedule_queued_jobs, spawn_scheduled_jobs, take_next_schedulable_jobs,
     },
 };
-use crate::{
+use crate::core::{
     muxer::{MuxPlan, compute_selection_hash, evaluate_mux_plan, validate_custom_output_filename},
-    save::format_stream_label,
     settings::{MAX_CONCURRENT_DOWNLOADS, MIN_CONCURRENT_DOWNLOADS, resolve_ffmpeg_path},
+    stream::format_stream_label,
 };
 
 #[derive(Clone, Debug)]
@@ -47,14 +48,10 @@ pub struct DownloadManager {
 
 impl DownloadManager {
     pub fn new(
+        runtime: Arc<Runtime>,
         events_tx: mpsc::UnboundedSender<DownloadManagerEvent>,
         max_concurrent: usize,
-    ) -> Result<Self, String> {
-        let runtime = tokio::runtime::Builder::new_multi_thread()
-            .enable_all()
-            .build()
-            .map_err(|e| format!("Failed to start Tokio runtime: {e}"))?;
-
+    ) -> Self {
         let mut persisted = load_persisted_jobs();
         for record in &mut persisted {
             for (st, media) in record
@@ -95,10 +92,7 @@ impl DownloadManager {
             }
         });
 
-        Ok(Self {
-            runtime: Arc::new(runtime),
-            store,
-        })
+        Self { runtime, store }
     }
 
     pub fn set_max_concurrent(&self, limit: usize) {
@@ -115,10 +109,6 @@ impl DownloadManager {
             take_next_schedulable_jobs(&mut guard)
         };
         spawn_scheduled_jobs(self.runtime.handle(), &self.store, batch);
-    }
-
-    pub fn runtime(&self) -> &Arc<Runtime> {
-        &self.runtime
     }
 
     pub fn snapshots(&self) -> Vec<DownloadJobSnapshot> {
@@ -321,33 +311,7 @@ impl DownloadManager {
                 .iter()
                 .position(|r| r.snapshot.id == id)
                 .map(|ix| guard.jobs.remove(ix));
-            let removal = removed.map(|record| {
-                let job = record.snapshot;
-                let temp_dir = (!guard
-                    .jobs
-                    .iter()
-                    .any(|r| r.snapshot.temp_dir == job.temp_dir))
-                .then_some(job.temp_dir);
-                let mux_output = job
-                    .mux_plan
-                    .output_path()
-                    .filter(|p| {
-                        !guard
-                            .jobs
-                            .iter()
-                            .any(|r| r.snapshot.mux_plan.output_path() == Some(*p))
-                    })
-                    .cloned();
-                let final_output = job.output_path.filter(|p| {
-                    Some(p) != temp_dir.as_ref()
-                        && Some(p) != mux_output.as_ref()
-                        && !guard
-                            .jobs
-                            .iter()
-                            .any(|r| r.snapshot.output_path.as_ref() == Some(p))
-                });
-                (temp_dir, mux_output, final_output)
-            });
+            let removal = removed.map(|record| unique_job_artifacts(&guard.jobs, record.snapshot));
             let batch = if delete_files && ctrl.is_some() {
                 Vec::new()
             } else {
@@ -383,4 +347,33 @@ impl DownloadManager {
             guard.emit(true);
         }
     }
+}
+
+/// Returns disk paths belonging exclusively to the removed job (not referenced
+/// by any remaining job record) so deletion never removes shared artifacts.
+fn unique_job_artifacts(
+    remaining_jobs: &[JobRecord],
+    job: DownloadJobSnapshot,
+) -> (Option<PathBuf>, Option<PathBuf>, Option<PathBuf>) {
+    let temp_dir = (!remaining_jobs
+        .iter()
+        .any(|r| r.snapshot.temp_dir == job.temp_dir))
+    .then_some(job.temp_dir);
+    let mux_output = job
+        .mux_plan
+        .output_path()
+        .filter(|p| {
+            !remaining_jobs
+                .iter()
+                .any(|r| r.snapshot.mux_plan.output_path() == Some(*p))
+        })
+        .cloned();
+    let final_output = job.output_path.filter(|p| {
+        Some(p) != temp_dir.as_ref()
+            && Some(p) != mux_output.as_ref()
+            && !remaining_jobs
+                .iter()
+                .any(|r| r.snapshot.output_path.as_ref() == Some(p))
+    });
+    (temp_dir, mux_output, final_output)
 }

@@ -21,124 +21,171 @@ use super::{
     playlist::{StreamSummary, format_duration_hms},
 };
 use crate::{
-    drm::StreamEncryptionInfo,
-    i18n::{self, lang},
-    motion::card_enter,
-    util::STREAM_TYPE_ORDER,
-    widgets::{bordered_list, card_title, field_label},
+    core::{
+        drm::StreamEncryptionInfo,
+        settings::active_language,
+        stream::{STREAM_TYPE_ORDER, format_media_group},
+    },
+    i18n,
+    ui::widgets::{bordered_list, card_enter, card_title, field_label},
 };
 
+const COL_PRIMARY: Option<f32> = Some(92.0);
+const COL_BANDWIDTH: Option<f32> = Some(88.0);
+const COL_CODEC: Option<f32> = Some(124.0);
+const COL_RATE: Option<f32> = Some(72.0);
+const COL_DURATION: f32 = 120.0;
+
 fn col_slot(width: Option<f32>) -> Div {
-    if let Some(w) = width {
-        div().w(px(w)).flex_shrink_0()
-    } else {
-        div().flex_1().min_w_0()
+    match width {
+        Some(w) => div().w(px(w)).flex_shrink_0(),
+        None => div().flex_1().min_w_0(),
     }
 }
 
-impl SaveView {
-    const STREAM_COL_PRIMARY_W: f32 = 92.0;
-    const STREAM_COL_BANDWIDTH_W: f32 = 88.0;
-    const STREAM_COL_CODEC_W: f32 = 124.0;
-    const STREAM_COL_RATE_W: f32 = 72.0;
-    const STREAM_COL_DURATION_W: f32 = 120.0;
+fn header_cell(label: &'static str, width: Option<f32>, align_end: bool, cx: &App) -> AnyElement {
+    col_slot(width)
+        .child(
+            h_flex()
+                .w_full()
+                .when(align_end, |el| el.justify_end())
+                .child(
+                    div()
+                        .text_xs()
+                        .font_medium()
+                        .text_color(cx.theme().muted_foreground)
+                        .child(label),
+                ),
+        )
+        .into_any_element()
+}
 
+fn stat_cell(value: &str, width: Option<f32>, primary: bool, mono: bool, cx: &App) -> AnyElement {
+    let missing = value.is_empty() || value == "-";
+    let display = if value.is_empty() { "-" } else { value }.to_owned();
+    let fg = if missing {
+        cx.theme().muted_foreground
+    } else if primary {
+        cx.theme().foreground
+    } else {
+        cx.theme().foreground.opacity(0.85)
+    };
+    let text = div()
+        .overflow_hidden()
+        .whitespace_nowrap()
+        .text_ellipsis()
+        .text_color(fg)
+        .map(|el| {
+            if primary {
+                el.text_sm().font_medium()
+            } else {
+                el.text_xs()
+            }
+        })
+        .when(mono && !missing, |el| {
+            el.font_family(cx.theme().mono_font_family.clone())
+        })
+        .child(display);
+    col_slot(width).child(text).into_any_element()
+}
+
+impl SaveView {
     pub(super) fn render_streams_section(&self, cx: &mut Context<Self>) -> AnyElement {
         let Some(loaded) = &self.loaded else {
             return div().into_any_element();
         };
-
-        let l = lang(cx);
+        let l = active_language(cx);
         let selected_count = self.selected_indices.len();
         let total_count = loaded.master.streams.len();
-        let is_default_selection = self.selected_indices == self.default_selected_indices;
+        let is_default = self.selected_indices == self.default_selected_indices;
 
-        let header = h_flex()
-            .w_full()
-            .items_center()
-            .justify_between()
-            .gap_3()
-            .flex_wrap()
-            .child(card_title(i18n::save_available_streams(l), cx))
-            .child(
-                h_flex()
-                    .items_center()
-                    .gap_3()
-                    .child(
-                        div()
-                            .text_xs()
-                            .text_color(cx.theme().muted_foreground)
-                            .child(i18n::save_selected_count(l, selected_count, total_count)),
-                    )
-                    .child(
-                        h_flex()
-                            .items_center()
-                            .gap_1()
-                            .child(
-                                Button::new("fmt-select-all")
-                                    .ghost()
-                                    .xsmall()
-                                    .label(i18n::save_select_all(l))
-                                    .disabled(total_count == 0 || selected_count == total_count)
-                                    .on_click(cx.listener(|this, _, window, cx| {
-                                        this.select_all_streams(window, cx);
-                                    })),
-                            )
-                            .child(
-                                Button::new("fmt-select-none")
-                                    .ghost()
-                                    .xsmall()
-                                    .label(i18n::save_select_none(l))
-                                    .disabled(selected_count == 0)
-                                    .on_click(cx.listener(|this, _, window, cx| {
-                                        this.clear_selected_streams(window, cx);
-                                    })),
-                            )
-                            .child(
-                                Button::new("fmt-select-reset")
-                                    .ghost()
-                                    .xsmall()
-                                    .label(i18n::save_select_reset(l))
-                                    .disabled(total_count == 0 || is_default_selection)
-                                    .on_click(cx.listener(|this, _, window, cx| {
-                                        this.reset_selected_streams(window, cx);
-                                    })),
-                            ),
-                    ),
-            );
+        let header =
+            h_flex()
+                .w_full()
+                .items_center()
+                .justify_between()
+                .gap_3()
+                .flex_wrap()
+                .child(card_title(i18n::save::available_streams(l), cx))
+                .child(
+                    h_flex()
+                        .items_center()
+                        .gap_3()
+                        .child(
+                            div()
+                                .text_xs()
+                                .text_color(cx.theme().muted_foreground)
+                                .child(i18n::save::selected_count(l, selected_count, total_count)),
+                        )
+                        .child(
+                            h_flex()
+                                .items_center()
+                                .gap_1()
+                                .child(
+                                    Button::new("fmt-select-all")
+                                        .ghost()
+                                        .xsmall()
+                                        .label(i18n::save::select_all(l))
+                                        .disabled(total_count == 0 || selected_count == total_count)
+                                        .on_click(cx.listener(|this, _, w, cx| {
+                                            this.select_all_streams(w, cx)
+                                        })),
+                                )
+                                .child(
+                                    Button::new("fmt-select-none")
+                                        .ghost()
+                                        .xsmall()
+                                        .label(i18n::save::select_none(l))
+                                        .disabled(selected_count == 0)
+                                        .on_click(cx.listener(|this, _, w, cx| {
+                                            this.clear_selected_streams(w, cx)
+                                        })),
+                                )
+                                .child(
+                                    Button::new("fmt-select-reset")
+                                        .ghost()
+                                        .xsmall()
+                                        .label(i18n::save::select_reset(l))
+                                        .disabled(total_count == 0 || is_default)
+                                        .on_click(cx.listener(|this, _, w, cx| {
+                                            this.reset_selected_streams(w, cx)
+                                        })),
+                                ),
+                        ),
+                );
 
-        let mut group_blocks = Vec::new();
-        for media_type in &STREAM_TYPE_ORDER {
-            let matching: Vec<&StreamSummary> = self
-                .stream_summaries
-                .iter()
-                .filter(|s| s.media_type == *media_type)
-                .collect();
-            if matching.is_empty() {
-                continue;
-            }
-
-            let count = matching.len();
-            let mut list_children = Vec::with_capacity(count + 1);
-            list_children.push(self.render_stream_group_header(media_type, cx));
-            for summary in matching {
-                let enc_info = loaded.encryption_infos.get(summary.index);
-                list_children.push(self.render_stream_row(summary, enc_info, cx));
-            }
-
-            group_blocks.push(
-                v_flex()
-                    .w_full()
-                    .min_w_0()
-                    .gap_1p5()
-                    .child(field_label(
-                        i18n::save_media_group(l, media_type, count),
+        let group_blocks: Vec<AnyElement> = STREAM_TYPE_ORDER
+            .iter()
+            .filter_map(|mt| {
+                let matching: Vec<&StreamSummary> = self
+                    .stream_summaries
+                    .iter()
+                    .filter(|s| s.media_type == *mt)
+                    .collect();
+                if matching.is_empty() {
+                    return None;
+                }
+                let count = matching.len();
+                let mut rows = Vec::with_capacity(count + 1);
+                rows.push(Self::render_group_header(mt, cx));
+                for summary in matching {
+                    rows.push(self.render_stream_row(
+                        summary,
+                        loaded.encryption_infos.get(summary.index),
                         cx,
-                    ))
-                    .child(bordered_list(list_children, cx))
-                    .into_any_element(),
-            );
-        }
+                    ));
+                }
+                Some(
+                    v_flex()
+                        .w_full()
+                        .min_w_0()
+                        .gap_1p5()
+                        .child(field_label(format_media_group(l, mt, count), cx))
+                        .child(bordered_list(rows, cx))
+                        .into_any_element(),
+                )
+            })
+            .collect();
 
         let content = GroupBox::new().fill().child(
             v_flex()
@@ -151,83 +198,41 @@ impl SaveView {
                         div()
                             .text_xs()
                             .text_color(cx.theme().muted_foreground)
-                            .child(i18n::save_no_streams_found(l)),
+                            .child(i18n::save::no_streams_found(l)),
                     )
                 })
                 .children(group_blocks),
         );
-
         card_enter(content, "save-streams-card", cx)
     }
 
-    fn render_stream_group_header(
-        &self,
-        media_type: &MediaType,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
-        let l = lang(cx);
-        let cells: Vec<AnyElement> = match media_type {
-            MediaType::Video | MediaType::Audio => {
-                let (primary_label, rate_label) = if *media_type == MediaType::Video {
-                    (i18n::save_col_resolution(l), i18n::save_col_fps(l))
-                } else {
-                    (i18n::save_col_language(l), i18n::save_col_channels(l))
-                };
-                vec![
-                    Self::stream_header_cell(
-                        primary_label,
-                        Some(Self::STREAM_COL_PRIMARY_W),
-                        false,
-                        cx,
-                    ),
-                    Self::stream_header_cell(
-                        i18n::save_col_bandwidth(l),
-                        Some(Self::STREAM_COL_BANDWIDTH_W),
-                        false,
-                        cx,
-                    ),
-                    Self::stream_header_cell(
-                        i18n::save_col_codec(l),
-                        Some(Self::STREAM_COL_CODEC_W),
-                        false,
-                        cx,
-                    ),
-                    Self::stream_header_cell(rate_label, Some(Self::STREAM_COL_RATE_W), false, cx),
-                    Self::stream_header_cell(i18n::save_col_default_kid(l), None, false, cx),
-                    Self::stream_header_cell(
-                        i18n::save_col_duration(l),
-                        Some(Self::STREAM_COL_DURATION_W),
-                        true,
-                        cx,
-                    ),
-                ]
-            }
+    fn render_group_header(media_type: &MediaType, cx: &App) -> AnyElement {
+        let l = active_language(cx);
+        let dur_col = (i18n::save::col_duration(l), Some(COL_DURATION), true);
+        let cols: Vec<(&'static str, Option<f32>, bool)> = match media_type {
+            MediaType::Video => vec![
+                (i18n::save::col_resolution(l), COL_PRIMARY, false),
+                (i18n::save::col_bandwidth(l), COL_BANDWIDTH, false),
+                (i18n::save::col_codec(l), COL_CODEC, false),
+                (i18n::save::col_fps(l), COL_RATE, false),
+                (i18n::save::col_default_kid(l), None, false),
+                dur_col,
+            ],
+            MediaType::Audio => vec![
+                (i18n::save::col_language(l), COL_PRIMARY, false),
+                (i18n::save::col_bandwidth(l), COL_BANDWIDTH, false),
+                (i18n::save::col_codec(l), COL_CODEC, false),
+                (i18n::save::col_channels(l), COL_RATE, false),
+                (i18n::save::col_default_kid(l), None, false),
+                dur_col,
+            ],
             MediaType::Subtitles => vec![
-                Self::stream_header_cell(
-                    i18n::save_col_language(l),
-                    Some(Self::STREAM_COL_PRIMARY_W),
-                    false,
-                    cx,
-                ),
-                Self::stream_header_cell(i18n::save_col_codec(l), None, false, cx),
-                Self::stream_header_cell(
-                    i18n::save_col_duration(l),
-                    Some(Self::STREAM_COL_DURATION_W),
-                    true,
-                    cx,
-                ),
+                (i18n::save::col_language(l), COL_PRIMARY, false),
+                (i18n::save::col_codec(l), None, false),
+                dur_col,
             ],
-            MediaType::Undefined => vec![
-                Self::stream_header_cell(i18n::save_col_stream(l), None, false, cx),
-                Self::stream_header_cell(
-                    i18n::save_col_duration(l),
-                    Some(Self::STREAM_COL_DURATION_W),
-                    true,
-                    cx,
-                ),
-            ],
+            MediaType::Undefined => vec![(i18n::save::col_stream(l), None, false), dur_col],
         };
-
         h_flex()
             .w_full()
             .min_w_0()
@@ -249,68 +254,12 @@ impl SaveView {
                     .pl_2()
                     .pr_3()
                     .py_1p5()
-                    .children(cells),
-            )
-            .into_any_element()
-    }
-
-    fn stream_header_cell(
-        label: &'static str,
-        width: Option<f32>,
-        align_end: bool,
-        cx: &App,
-    ) -> AnyElement {
-        col_slot(width)
-            .child(
-                h_flex()
-                    .w_full()
-                    .when(align_end, |el| el.justify_end())
-                    .child(
-                        div()
-                            .text_xs()
-                            .font_medium()
-                            .text_color(cx.theme().muted_foreground)
-                            .child(label),
+                    .children(
+                        cols.into_iter()
+                            .map(|(label, w, end)| header_cell(label, w, end, cx)),
                     ),
             )
             .into_any_element()
-    }
-
-    fn stream_stat_cell(
-        value: String,
-        width: Option<f32>,
-        is_primary: bool,
-        is_mono: bool,
-        cx: &App,
-    ) -> AnyElement {
-        let is_missing = value.is_empty() || value == "-";
-        let display = if value.is_empty() {
-            "-".to_owned()
-        } else {
-            value
-        };
-        let mut text = div()
-            .overflow_hidden()
-            .whitespace_nowrap()
-            .text_ellipsis()
-            .child(display);
-        text = if is_primary {
-            text.text_sm().font_medium().text_color(if is_missing {
-                cx.theme().muted_foreground
-            } else {
-                cx.theme().foreground
-            })
-        } else {
-            text.text_xs().text_color(if is_missing {
-                cx.theme().muted_foreground
-            } else {
-                cx.theme().foreground.opacity(0.85)
-            })
-        };
-        if is_mono && !is_missing {
-            text = text.font_family(cx.theme().mono_font_family.clone());
-        }
-        col_slot(width).child(text).into_any_element()
     }
 
     fn render_stream_row(
@@ -325,30 +274,26 @@ impl SaveView {
         let active_hover_bg = cx.theme().primary.alpha(0.20);
         let default_bg = cx.theme().background;
         let hover_bg = cx.theme().list_hover;
-
         let is_encrypted = enc_info.is_some_and(|e| !matches!(e.method, KeyMethod::None));
         let default_kid = enc_info
             .and_then(|e| e.default_kid.as_deref())
             .filter(|k| !k.is_empty())
-            .unwrap_or("-")
-            .to_owned();
-        let has_default_kid = default_kid != "-";
-
+            .unwrap_or("-");
         let duration_label = (!summary.live && summary.segment_count > 0)
             .then(|| format_duration_hms(summary.total_duration_secs));
+        let l = active_language(cx);
 
-        let l = lang(cx);
-        let trailing_cell = h_flex()
-            .w(px(Self::STREAM_COL_DURATION_W))
+        let trailing = h_flex()
+            .w(px(COL_DURATION))
             .flex_shrink_0()
             .items_center()
             .justify_end()
             .gap_2()
-            .when(is_encrypted && !has_default_kid, |el| {
-                el.child(Tag::secondary().small().child(i18n::save_tag_encrypted(l)))
+            .when(is_encrypted && default_kid == "-", |el| {
+                el.child(Tag::secondary().small().child(i18n::save::tag_encrypted(l)))
             })
             .when(summary.live, |el| {
-                el.child(Tag::danger().small().child(i18n::save_tag_live(l)))
+                el.child(Tag::danger().small().child(i18n::save::tag_live(l)))
             })
             .when_some(duration_label, |el, dur| {
                 el.child(
@@ -364,61 +309,25 @@ impl SaveView {
             MediaType::Video | MediaType::Audio => {
                 let primary =
                     if summary.media_type == MediaType::Video && summary.primary_label == "Video" {
-                        "-".to_owned()
+                        "-"
                     } else {
-                        summary.primary_label.clone()
+                        summary.primary_label.as_str()
                     };
                 vec![
-                    Self::stream_stat_cell(
-                        primary,
-                        Some(Self::STREAM_COL_PRIMARY_W),
-                        true,
-                        false,
-                        cx,
-                    ),
-                    Self::stream_stat_cell(
-                        summary.bandwidth_label.clone(),
-                        Some(Self::STREAM_COL_BANDWIDTH_W),
-                        false,
-                        false,
-                        cx,
-                    ),
-                    Self::stream_stat_cell(
-                        summary.codecs_label.clone(),
-                        Some(Self::STREAM_COL_CODEC_W),
-                        false,
-                        false,
-                        cx,
-                    ),
-                    Self::stream_stat_cell(
-                        summary.extra_label.clone(),
-                        Some(Self::STREAM_COL_RATE_W),
-                        false,
-                        false,
-                        cx,
-                    ),
-                    Self::stream_stat_cell(default_kid, None, false, true, cx),
+                    stat_cell(primary, COL_PRIMARY, true, false, cx),
+                    stat_cell(&summary.bandwidth_label, COL_BANDWIDTH, false, false, cx),
+                    stat_cell(&summary.codecs_label, COL_CODEC, false, false, cx),
+                    stat_cell(&summary.extra_label, COL_RATE, false, false, cx),
+                    stat_cell(default_kid, None, false, true, cx),
                 ]
             }
             MediaType::Subtitles => vec![
-                Self::stream_stat_cell(
-                    summary.primary_label.clone(),
-                    Some(Self::STREAM_COL_PRIMARY_W),
-                    true,
-                    false,
-                    cx,
-                ),
-                Self::stream_stat_cell(summary.codecs_label.clone(), None, false, false, cx),
+                stat_cell(&summary.primary_label, COL_PRIMARY, true, false, cx),
+                stat_cell(&summary.codecs_label, None, false, false, cx),
             ],
-            MediaType::Undefined => vec![Self::stream_stat_cell(
-                summary.primary_label.clone(),
-                None,
-                true,
-                false,
-                cx,
-            )],
+            MediaType::Undefined => vec![stat_cell(&summary.primary_label, None, true, false, cx)],
         };
-        cells.push(trailing_cell);
+        cells.push(trailing);
 
         h_flex()
             .id(summary.row_id.clone())
@@ -433,8 +342,8 @@ impl SaveView {
                 div().pl_3().py_2().flex_shrink_0().cursor_pointer().child(
                     Checkbox::new(summary.cb_id.clone())
                         .checked(checked)
-                        .on_change(cx.listener(move |this, next_checked: &bool, window, cx| {
-                            this.set_stream_selected(ix, *next_checked, window, cx);
+                        .on_change(cx.listener(move |this, next, w, cx| {
+                            this.set_stream_selected(ix, *next, w, cx)
                         })),
                 ),
             )
@@ -449,9 +358,7 @@ impl SaveView {
                     .pr_3()
                     .py_2()
                     .cursor_pointer()
-                    .on_click(cx.listener(move |this, _, window, cx| {
-                        this.toggle_stream(ix, window, cx);
-                    }))
+                    .on_click(cx.listener(move |this, _, w, cx| this.toggle_stream(ix, w, cx)))
                     .children(cells),
             )
             .into_any_element()

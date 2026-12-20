@@ -7,23 +7,25 @@ use gpui_kit::{
 use vsd::{playlist::MediaPlaylist, reqwest::Url, tokio::sync::oneshot};
 
 use super::{
-    SaveView,
+    DownloadQueuedEvent, SaveView,
     playlist::{
         ParsePlaylistRequest, parse_and_inspect_playlist, select_default_streams, summarize_stream,
     },
 };
 use crate::{
-    app::DownloadQueuedEvent,
-    downloads::{DownloadJobRequest, StartJobError},
-    drm::{can_start_decrypted_download, parse_keys_str},
-    i18n::{self, lang},
-    muxer::{
-        MuxPlan, compute_selection_hash, evaluate_mux_plan, format_download_target,
-        validate_custom_output_filename,
+    core::{
+        drm::{can_start_decrypted_download, parse_keys_str},
+        http::parse_headers_lines,
+        muxer::{
+            MuxPlan, compute_selection_hash, evaluate_mux_plan, format_download_target,
+            validate_custom_output_filename,
+        },
+        settings::{SettingsGlobal, active_language},
+        util::non_empty_string,
     },
-    settings::{SettingsGlobal, parse_headers_lines},
-    util::non_empty_string,
-    widgets::{paste_clipboard_into_input, pick_path, validated_global_proxy},
+    downloads::{DownloadJobRequest, StartJobError},
+    i18n,
+    ui::widgets::{paste_clipboard_into_input, pick_into_input, pick_path},
 };
 
 impl SaveView {
@@ -37,7 +39,7 @@ impl SaveView {
     pub(super) fn browse_playlist_file(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let entity = cx.entity().downgrade();
         pick_path(
-            i18n::save_pick_playlist_prompt(lang(cx)),
+            i18n::save::pick_playlist_prompt(active_language(cx)),
             false,
             window,
             cx,
@@ -53,17 +55,11 @@ impl SaveView {
     }
 
     pub(super) fn browse_cookies_file(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let target = self.cookies_file_input.clone();
-        pick_path(
-            i18n::pick_cookies_prompt(lang(cx)),
-            false,
+        pick_into_input(
+            i18n::common::pick_cookies_prompt(active_language(cx)),
+            self.cookies_file_input.clone(),
             window,
             cx,
-            move |path, window, cx| {
-                target.update(cx, |s, cx| {
-                    s.set_value(path.display().to_string(), window, cx)
-                });
-            },
         );
     }
 
@@ -73,7 +69,8 @@ impl SaveView {
         }
         let input = self.url_input.read(cx).value().trim().to_string();
         if input.is_empty() {
-            self.load_error = Some(i18n::save_err_empty_playlist_input(lang(cx)).to_string());
+            self.load_error =
+                Some(i18n::save::err_empty_playlist_input(active_language(cx)).to_string());
             cx.notify();
             return;
         }
@@ -92,7 +89,7 @@ impl SaveView {
             }
         };
 
-        let proxy = match validated_global_proxy(cx) {
+        let proxy = match cx.global::<SettingsGlobal>().0.validated_proxy() {
             Ok(p) => p,
             Err(e) => {
                 self.load_error = Some(e);
@@ -133,7 +130,7 @@ impl SaveView {
         self.load_error = None;
         cx.notify();
 
-        let runtime = self.download_manager.runtime().clone();
+        let runtime = self.runtime.clone();
         let (tx, rx) = oneshot::channel();
         runtime.spawn(async move {
             let res = parse_and_inspect_playlist(req).await;
@@ -237,7 +234,7 @@ impl SaveView {
     ) {
         if self.loaded.is_none() || self.selected_indices.is_empty() {
             window.push_notification(
-                Notification::warning(i18n::save_warn_select_stream_first(lang(cx))),
+                Notification::warning(i18n::save::warn_select_stream_first(active_language(cx))),
                 cx,
             );
             return;
@@ -262,10 +259,10 @@ impl SaveView {
             }
 
             if !can_start_decrypted_download(&self.encryption_summary, Some(&parsed_res)) {
-                let l = lang(cx);
+                let l = active_language(cx);
                 if let Some(unsupported) = &self.encryption_summary.has_unsupported {
                     window.push_notification(
-                        Notification::warning(i18n::save_unsupported_encryption_toast(
+                        Notification::warning(i18n::save::unsupported_encryption_toast(
                             l,
                             unsupported,
                         )),
@@ -274,7 +271,7 @@ impl SaveView {
                     return;
                 }
                 window.push_notification(
-                    Notification::warning(i18n::save_warn_enter_required_keys(l)),
+                    Notification::warning(i18n::save::warn_enter_required_keys(l)),
                     cx,
                 );
                 self.manual_keys_input.focus_handle(cx).focus(window, cx);
@@ -301,7 +298,7 @@ impl SaveView {
                 return;
             }
         };
-        let proxy = match validated_global_proxy(cx) {
+        let proxy = match cx.global::<SettingsGlobal>().0.validated_proxy() {
             Ok(p) => p,
             Err(e) => {
                 window.push_notification(Notification::error(e), cx);
@@ -371,7 +368,7 @@ impl SaveView {
 
         match self.download_manager.start_job(req) {
             Ok(_) => {
-                let msg = i18n::download_started(lang(cx), &target);
+                let msg = i18n::common::download_started(active_language(cx), &target);
                 window.push_notification(Notification::success(msg), cx);
                 cx.emit(DownloadQueuedEvent);
             }

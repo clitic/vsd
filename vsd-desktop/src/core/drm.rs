@@ -1,4 +1,5 @@
 use std::collections::{HashMap, HashSet};
+
 use vsd::{
     PlaylistDownloadConfig,
     playlist::{KeyMethod, MediaPlaylist},
@@ -25,7 +26,7 @@ impl DrmSystem {
             Self::Widevine => "Widevine",
             Self::PlayReady => "PlayReady",
             Self::Common => "Common",
-            Self::Other => i18n::drm_other(l),
+            Self::Other => i18n::common::drm_other(l),
         }
     }
 

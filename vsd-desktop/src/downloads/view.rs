@@ -21,8 +21,9 @@ use gpui_kit::{
 
 use super::{DownloadJobSnapshot, DownloadManager, DownloadStatus};
 use crate::{
-    i18n::{self, Language, lang},
-    widgets::page_header,
+    core::settings::active_language,
+    i18n::{self, Language},
+    ui::widgets::page_header,
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -58,9 +59,9 @@ impl DownloadFilter {
 
     fn empty_title(&self, l: Language) -> &'static str {
         match self {
-            Self::All => i18n::downloads_empty_all(l),
-            Self::Active => i18n::downloads_empty_active(l),
-            Self::Finished => i18n::downloads_empty_finished(l),
+            Self::All => i18n::downloads::empty_all(l),
+            Self::Active => i18n::downloads::empty_active(l),
+            Self::Finished => i18n::downloads::empty_finished(l),
         }
     }
 }
@@ -131,7 +132,7 @@ impl DownloadsView {
             cx.open_with_system(&dir);
         } else {
             window.push_notification(
-                Notification::warning(i18n::downloads_target_missing_warning(lang(cx))),
+                Notification::warning(i18n::downloads::target_missing_warning(active_language(cx))),
                 cx,
             );
         }
@@ -147,7 +148,7 @@ impl DownloadsView {
             return;
         };
 
-        let l = lang(cx);
+        let l = active_language(cx);
         let title = job.title.clone();
         let has_disk_files = job.temp_dir.exists()
             || job.mux_plan.output_path().is_some_and(|p| p.exists())
@@ -155,11 +156,11 @@ impl DownloadsView {
         let can_delete_disk = has_disk_files || job.status.is_active();
         let is_muxed = job.mux_plan.will_mux();
 
-        let description = i18n::downloads_remove_dialog_desc(l, &title, can_delete_disk, is_muxed);
-        let dialog_title = i18n::downloads_remove_dialog_title(l, &title);
-        let cancel_label = i18n::cancel(l);
-        let remove_list_label = i18n::downloads_remove_from_list(l);
-        let delete_files_label = i18n::downloads_delete_files(l);
+        let description = i18n::downloads::remove_dialog_desc(l, &title, can_delete_disk, is_muxed);
+        let dialog_title = i18n::downloads::remove_dialog_title(l, &title);
+        let cancel_label = i18n::common::cancel(l);
+        let remove_list_label = i18n::downloads::remove_from_list(l);
+        let delete_files_label = i18n::downloads::delete_files(l);
 
         let manager = self.download_manager.clone();
         window.open_alert_dialog(cx, move |alert, _, _| {
@@ -191,8 +192,8 @@ impl DownloadsView {
                                     manager_list.remove_job(job_id, false);
                                     window.close_dialog(cx);
                                     window.push_notification(
-                                        Notification::info(i18n::downloads_removed_from_list(
-                                            lang(cx),
+                                        Notification::info(i18n::downloads::removed_from_list(
+                                            active_language(cx),
                                             &title_list,
                                         )),
                                         cx,
@@ -208,8 +209,8 @@ impl DownloadsView {
                                     manager_files.remove_job(job_id, true);
                                     window.close_dialog(cx);
                                     window.push_notification(
-                                        Notification::info(i18n::downloads_deleted_files(
-                                            lang(cx),
+                                        Notification::info(i18n::downloads::deleted_files(
+                                            active_language(cx),
                                             &title_files,
                                         )),
                                         cx,
@@ -237,14 +238,14 @@ impl DownloadsView {
     }
 
     fn render_toolbar(&self, stats: &ToolbarStats, cx: &mut Context<Self>) -> AnyElement {
-        let l = lang(cx);
+        let l = active_language(cx);
         let selected_ix = self.filter_ix.min(2);
         let queue_btn = if !stats.has_active && stats.has_resumable {
             Button::new("dl-resume-all")
                 .ghost()
                 .small()
                 .icon(Icon::new(LucideIcon::Play))
-                .label(i18n::downloads_resume_all(l))
+                .label(i18n::downloads::resume_all(l))
                 .on_click(cx.listener(|this, _, _, _| {
                     this.download_manager.resume_all();
                 }))
@@ -253,7 +254,7 @@ impl DownloadsView {
                 .ghost()
                 .small()
                 .icon(Icon::new(LucideIcon::Pause))
-                .label(i18n::downloads_pause_all(l))
+                .label(i18n::downloads::pause_all(l))
                 .disabled(!stats.has_active)
                 .on_click(cx.listener(|this, _, _, _| {
                     this.download_manager.pause_all();
@@ -271,7 +272,7 @@ impl DownloadsView {
                     .ghost()
                     .small()
                     .icon(Icon::new(LucideIcon::Trash))
-                    .label(i18n::downloads_clear_finished(l))
+                    .label(i18n::downloads::clear_finished(l))
                     .disabled(!stats.has_completed)
                     .on_click(cx.listener(|this, _, _, _| {
                         this.download_manager.clear_finished();
@@ -287,19 +288,19 @@ impl DownloadsView {
                 cx.notify();
             }))
             .child(Self::filter_tab(
-                i18n::downloads_tab_all(l),
+                i18n::downloads::tab_all(l),
                 self.snapshots.len(),
                 selected_ix == 0,
                 cx,
             ))
             .child(Self::filter_tab(
-                i18n::downloads_tab_active(l),
+                i18n::downloads::tab_active(l),
                 stats.active_count,
                 selected_ix == 1,
                 cx,
             ))
             .child(Self::filter_tab(
-                i18n::downloads_tab_finished(l),
+                i18n::downloads::tab_finished(l),
                 stats.finished_count,
                 selected_ix == 2,
                 cx,
@@ -310,9 +311,9 @@ impl DownloadsView {
 
     fn render_empty_card(filter: DownloadFilter, l: Language) -> AnyElement {
         let description = if filter == DownloadFilter::All {
-            i18n::downloads_empty_desc_all(l)
+            i18n::downloads::empty_desc_all(l)
         } else {
-            i18n::downloads_empty_desc_filtered(l)
+            i18n::downloads::empty_desc_filtered(l)
         };
 
         GroupBox::new()
@@ -365,7 +366,7 @@ impl Render for DownloadsView {
                 .min_h_0()
                 .px_6()
                 .pb_6()
-                .child(Self::render_empty_card(empty_filter, lang(cx)))
+                .child(Self::render_empty_card(empty_filter, active_language(cx)))
                 .into_any_element()
         } else {
             let cards: Vec<AnyElement> = filtered
@@ -397,8 +398,8 @@ impl Render for DownloadsView {
                     .pb_5()
                     .gap_4()
                     .child(page_header(
-                        i18n::downloads_page_title(lang(cx)),
-                        i18n::downloads_page_subtitle(lang(cx)),
+                        i18n::downloads::page_title(active_language(cx)),
+                        i18n::downloads::page_subtitle(active_language(cx)),
                         None,
                         cx,
                     ))

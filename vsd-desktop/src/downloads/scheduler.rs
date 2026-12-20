@@ -2,6 +2,7 @@ use std::{
     fs,
     path::{Path, PathBuf},
 };
+
 use vsd::{
     playlist::MediaPlaylist,
     tokio::{self, sync::oneshot},
@@ -15,7 +16,7 @@ use super::{
     },
     runner::run_download_job,
 };
-use crate::muxer::{MuxPlan, check_output_conflict, unmuxed_streams_downloaded};
+use crate::core::muxer::{MuxPlan, check_output_conflict, unmuxed_streams_downloaded};
 
 pub(super) fn check_conflict_with_hash(
     store: &SharedStore,
@@ -171,7 +172,9 @@ pub(super) fn delete_job_disk_artifacts(
     }
 }
 
-pub(super) fn take_next_schedulable_jobs(guard: &mut StoreInner) -> Vec<SchedulableJob> {
+pub(super) fn take_next_schedulable_jobs(
+    guard: &mut StoreInner,
+) -> Vec<(SchedulableJob, oneshot::Sender<()>)> {
     let limit = guard.max_concurrent.max(1);
     let mut to_spawn = Vec::new();
 
@@ -185,16 +188,18 @@ pub(super) fn take_next_schedulable_jobs(guard: &mut StoreInner) -> Vec<Schedula
         let id = record.snapshot.id;
         let token = CancellationToken::new();
         let (done_tx, done_rx) = oneshot::channel::<()>();
-        to_spawn.push(SchedulableJob {
-            id,
-            title: record.snapshot.title.clone(),
-            temp_dir: record.snapshot.temp_dir.clone(),
-            mux_plan: record.snapshot.mux_plan.clone(),
-            elapsed_secs: record.snapshot.elapsed_secs,
-            request: record.request.clone(),
-            token: token.clone(),
+        to_spawn.push((
+            SchedulableJob {
+                id,
+                title: record.snapshot.title.clone(),
+                temp_dir: record.snapshot.temp_dir.clone(),
+                mux_plan: record.snapshot.mux_plan.clone(),
+                elapsed_secs: record.snapshot.elapsed_secs,
+                request: record.request.clone(),
+                token: token.clone(),
+            },
             done_tx,
-        });
+        ));
         guard
             .active_tokens
             .insert(id, JobControl { token, done_rx });
@@ -206,12 +211,12 @@ pub(super) fn take_next_schedulable_jobs(guard: &mut StoreInner) -> Vec<Schedula
 pub(super) fn spawn_scheduled_jobs(
     handle: &tokio::runtime::Handle,
     store: &SharedStore,
-    batch: Vec<SchedulableJob>,
+    batch: Vec<(SchedulableJob, oneshot::Sender<()>)>,
 ) {
-    for job in batch {
+    for (job, done_tx) in batch {
         let store = store.clone();
         handle.spawn(async move {
-            run_download_job(job, store).await;
+            run_download_job(job, done_tx, store).await;
         });
     }
 }

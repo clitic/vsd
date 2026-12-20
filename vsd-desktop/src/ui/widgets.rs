@@ -1,13 +1,15 @@
-use std::path::PathBuf;
+use std::{path::PathBuf, time::Duration};
 
 use gpui_kit::{
-    AnyElement, App, ClickEvent, Entity, Focusable as _, InteractiveElement as _, IntoElement,
-    MouseButton, ParentElement, SharedString, StatefulInteractiveElement as _, Styled, Window,
+    AnyElement, App, ClickEvent, ClipboardItem, Div, ElementId, Entity, Focusable as _,
+    InteractiveElement as _, IntoElement, MouseButton, ParentElement, SharedString,
+    StatefulInteractiveElement as _, Styled, Window,
     assets::IconName as LucideIcon,
     component::{
         ActiveTheme as _, Colorize as _, Disableable as _, Icon, Sizable as _, Size,
         StyledExt as _, ThemeStyled as _, WindowExt as _,
         alert::Alert,
+        animation::{EffectTransition, ease_out_cubic},
         button::{Button, ButtonVariants as _},
         collapsible::Collapsible,
         group_box::{GroupBox, GroupBoxVariants as _},
@@ -18,27 +20,73 @@ use gpui_kit::{
     },
     div,
     prelude::FluentBuilder as _,
+    px,
 };
 
-use crate::{
-    i18n::{self, lang},
-    settings::{SettingsGlobal, validate_proxy_url},
-};
+use crate::{core::settings::active_language, i18n};
 
-/// Reusable page header with crisp typographic hierarchy.
+fn enter_transition<E: IntoElement + Styled + 'static>(
+    element: E,
+    id: impl Into<ElementId>,
+    duration: Duration,
+    fallback_ms: u64,
+    offset_px: f32,
+    cx: &App,
+) -> AnyElement {
+    if cx.reduce_motion() {
+        return element.into_any_element();
+    }
+    let duration = if duration.is_zero() {
+        Duration::from_millis(fallback_ms)
+    } else {
+        duration
+    };
+    EffectTransition::new(duration)
+        .ease(ease_out_cubic)
+        .fade(0.0, 1.0)
+        .slide_y(px(offset_px), px(0.))
+        .apply(element.relative(), id)
+        .into_any_element()
+}
+
+pub fn page_enter<E: IntoElement + Styled + 'static>(
+    element: E,
+    id: impl Into<ElementId>,
+    cx: &App,
+) -> AnyElement {
+    enter_transition(
+        element,
+        id,
+        cx.theme().motion_tokens().duration_normal,
+        200,
+        6.,
+        cx,
+    )
+}
+
+pub fn card_enter<E: IntoElement + Styled + 'static>(
+    element: E,
+    id: impl Into<ElementId>,
+    cx: &App,
+) -> AnyElement {
+    enter_transition(
+        element,
+        id,
+        cx.theme().motion_tokens().duration_fast,
+        140,
+        4.,
+        cx,
+    )
+}
+
 pub fn page_header(
     title: impl Into<SharedString>,
     subtitle: impl Into<SharedString>,
     trailing: Option<AnyElement>,
     cx: &App,
 ) -> AnyElement {
-    let title: SharedString = title.into();
-    let subtitle: SharedString = subtitle.into();
-
-    div()
+    h_flex()
         .w_full()
-        .flex()
-        .flex_row()
         .items_start()
         .justify_between()
         .gap_4()
@@ -47,41 +95,91 @@ pub fn page_header(
                 .gap_1()
                 .flex_1()
                 .min_w_0()
-                .child(div().text_xl().font_semibold().child(title))
+                .child(div().text_xl().font_semibold().child(title.into()))
                 .child(
                     div()
                         .text_sm()
                         .text_color(cx.theme().muted_foreground)
-                        .child(subtitle),
+                        .child(subtitle.into()),
                 ),
         )
         .children(trailing)
         .into_any_element()
 }
 
-/// Shared card section title typography.
 pub fn card_title(title: impl Into<SharedString>, cx: &App) -> AnyElement {
-    let title: SharedString = title.into();
     div()
         .text_sm()
         .font_semibold()
         .text_color(cx.theme().foreground)
-        .child(title)
+        .child(title.into())
         .into_any_element()
 }
 
-/// Shared muted compact form field label.
 pub fn field_label(text: impl Into<SharedString>, cx: &App) -> AnyElement {
-    let text: SharedString = text.into();
     div()
         .text_xs()
         .font_medium()
         .text_color(cx.theme().muted_foreground)
-        .child(text)
+        .child(text.into())
         .into_any_element()
 }
 
-/// Rounded, bordered list container used inside cards for rows of streams, keys, or links.
+pub fn labeled_field(
+    label: impl Into<SharedString>,
+    child: impl IntoElement,
+    cx: &App,
+) -> AnyElement {
+    v_flex()
+        .w_full()
+        .min_w_0()
+        .gap_1()
+        .child(field_label(label, cx))
+        .child(child)
+        .into_any_element()
+}
+
+pub fn ellipsis_div(text: impl Into<SharedString>) -> Div {
+    div()
+        .flex_1()
+        .min_w_0()
+        .overflow_hidden()
+        .whitespace_nowrap()
+        .text_ellipsis()
+        .child(text.into())
+}
+
+pub fn icon_button(
+    id: impl Into<ElementId>,
+    icon: LucideIcon,
+    a11y_label: impl Into<SharedString>,
+) -> Button {
+    Button::new(id)
+        .ghost()
+        .small()
+        .icon(Icon::new(icon))
+        .accessibility_label(a11y_label.into())
+}
+
+pub fn copy_button(
+    id: impl Into<ElementId>,
+    value: String,
+    a11y_label: impl Into<SharedString>,
+    notice: fn(i18n::Language) -> &'static str,
+    success_toast: bool,
+) -> Button {
+    icon_button(id, LucideIcon::Copy, a11y_label).on_click(move |_, window, cx| {
+        cx.write_to_clipboard(ClipboardItem::new_string(value.clone()));
+        let msg = notice(active_language(cx));
+        let toast = if success_toast {
+            Notification::success(msg)
+        } else {
+            Notification::info(msg)
+        };
+        window.push_notification(toast, cx);
+    })
+}
+
 pub fn bordered_list(children: impl IntoIterator<Item = impl IntoElement>, cx: &App) -> AnyElement {
     v_flex()
         .w_full()
@@ -95,24 +193,22 @@ pub fn bordered_list(children: impl IntoIterator<Item = impl IntoElement>, cx: &
         .into_any_element()
 }
 
-/// Filled `GroupBox` containing rows separated by subtle horizontal dividers.
 pub fn grouped_card(title: Option<&'static str>, rows: Vec<AnyElement>, cx: &App) -> AnyElement {
     let divider_color = cx.theme().border.opacity(0.35);
     let mut stack = v_flex().gap_3().w_full().min_w_0();
     for (ix, row) in rows.into_iter().enumerate() {
-        if ix > 0 {
-            stack = stack.child(
-                div()
-                    .w_full()
-                    .min_w_0()
-                    .pt_3()
-                    .border_t_1()
-                    .border_color(divider_color)
-                    .child(row),
-            );
+        let item = if ix > 0 {
+            div()
+                .w_full()
+                .min_w_0()
+                .pt_3()
+                .border_t_1()
+                .border_color(divider_color)
+                .child(row)
         } else {
-            stack = stack.child(row);
-        }
+            div().w_full().min_w_0().child(row)
+        };
+        stack = stack.child(item);
     }
 
     GroupBox::new()
@@ -122,7 +218,6 @@ pub fn grouped_card(title: Option<&'static str>, rows: Vec<AnyElement>, cx: &App
         .into_any_element()
 }
 
-/// Open a native file or folder picker and run `on_pick` on the window context.
 pub fn pick_path(
     prompt: &'static str,
     pick_directories: bool,
@@ -145,15 +240,24 @@ pub fn pick_path(
         let Some(path) = paths.into_iter().next() else {
             return;
         };
-        let _ = window_handle.update(cx, |_, window, cx| {
-            on_pick(path, window, cx);
-        });
+        let _ = window_handle.update(cx, |_, window, cx| on_pick(path, window, cx));
     })
     .detach();
 }
 
-/// Trim clipboard text and replace `input`'s value, showing an informational
-/// notice when the clipboard has no non-empty text. Returns `true` if updated.
+pub fn pick_into_input(
+    prompt: &'static str,
+    target: Entity<InputState>,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    pick_path(prompt, false, window, cx, move |path, window, cx| {
+        target.update(cx, |s, cx| {
+            s.set_value(path.display().to_string(), window, cx)
+        });
+    });
+}
+
 pub fn paste_clipboard_into_input(
     input: &Entity<InputState>,
     window: &mut Window,
@@ -166,36 +270,31 @@ pub fn paste_clipboard_into_input(
             return true;
         }
     }
-    window.push_notification(Notification::info(i18n::clipboard_empty(lang(cx))), cx);
+    window.push_notification(
+        Notification::info(i18n::common::clipboard_empty(active_language(cx))),
+        cx,
+    );
     false
 }
 
-/// Trailing clipboard paste icon button shared by primary URL/source inputs.
 pub fn input_paste_button(
     id: impl Into<SharedString>,
     disabled: bool,
     cx: &App,
     on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
 ) -> Button {
-    let id: SharedString = id.into();
-    Button::new(id)
+    Button::new(id.into())
         .ghost()
         .xsmall()
         .tab_stop(false)
         .icon(Icon::new(LucideIcon::ClipboardPaste))
-        .accessibility_label(i18n::paste_a11y(lang(cx)))
+        .accessibility_label(i18n::common::paste_a11y(active_language(cx)))
         .disabled(disabled)
         .on_click(on_click)
 }
 
-/// Validate and return the normalized global proxy URL from `SettingsGlobal`.
-pub fn validated_global_proxy(cx: &App) -> Result<Option<String>, String> {
-    validate_proxy_url(cx.global::<SettingsGlobal>().0.proxy.as_deref())
-}
-
 /// Multi-line textarea wrapped in a dedicated overflow-clipping content container
-/// so vertically scrolled lines stay clear of the top and bottom borders while
-/// the outer border and focus ring remain unclipped.
+/// so scrolled lines stay clear of borders while the outer focus ring remains unclipped.
 pub fn multiline_textarea(
     state: &Entity<TextareaState>,
     disabled: bool,
@@ -246,7 +345,6 @@ pub fn multiline_textarea(
         .into_any_element()
 }
 
-/// Shared `HTTP Headers` label, multi-line textarea, and inline parse error alert.
 pub fn headers_field(
     state: &Entity<TextareaState>,
     error_id: impl Into<SharedString>,
@@ -259,7 +357,10 @@ pub fn headers_field(
         .w_full()
         .min_w_0()
         .gap_1()
-        .child(field_label(i18n::http_headers(lang(cx)), cx))
+        .child(field_label(
+            i18n::common::http_headers(active_language(cx)),
+            cx,
+        ))
         .child(multiline_textarea(state, false, window, cx))
         .when_some(error, |el, err| {
             el.child(
@@ -271,7 +372,6 @@ pub fn headers_field(
         .into_any_element()
 }
 
-/// Collapsible toggle row and content container shared across forms and job cards.
 pub fn collapsible_section(
     title: impl Into<SharedString>,
     toggle_id: impl Into<SharedString>,
@@ -281,9 +381,7 @@ pub fn collapsible_section(
     content: AnyElement,
     cx: &App,
 ) -> AnyElement {
-    let title: SharedString = title.into();
-    let toggle_id: SharedString = toggle_id.into();
-    let motion_id: SharedString = motion_id.into();
+    let l = active_language(cx);
     let chev = if open {
         LucideIcon::ChevronDown
     } else {
@@ -291,7 +389,7 @@ pub fn collapsible_section(
     };
 
     let toggle = h_flex()
-        .id(toggle_id)
+        .id(toggle_id.into())
         .w_full()
         .justify_between()
         .items_center()
@@ -314,7 +412,7 @@ pub fn collapsible_section(
                         .text_xs()
                         .font_medium()
                         .text_color(cx.theme().muted_foreground)
-                        .child(title),
+                        .child(title.into()),
                 ),
         )
         .child(
@@ -322,15 +420,15 @@ pub fn collapsible_section(
                 .text_xs()
                 .text_color(cx.theme().muted_foreground)
                 .child(if open {
-                    i18n::hide(lang(cx))
+                    i18n::common::hide(l)
                 } else {
-                    i18n::show(lang(cx))
+                    i18n::common::show(l)
                 }),
         );
 
     Collapsible::new()
         .open(open)
-        .motion_id(motion_id)
+        .motion_id(motion_id.into())
         .child(toggle)
         .content(content)
         .into_any_element()

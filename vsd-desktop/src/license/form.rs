@@ -17,16 +17,17 @@ use gpui_kit::{
 
 use super::LicenseView;
 use crate::{
-    drm::DrmSystem,
-    i18n::{self, lang},
-    widgets::{
-        card_title, collapsible_section, field_label, headers_field, input_paste_button, pick_path,
+    core::{drm::DrmSystem, settings::active_language},
+    i18n,
+    ui::widgets::{
+        card_title, collapsible_section, headers_field, input_paste_button, labeled_field,
+        pick_into_input,
     },
 };
 
 impl LicenseView {
     fn render_drm_provider_card(&self, system: DrmSystem, cx: &mut Context<Self>) -> AnyElement {
-        let l = lang(cx);
+        let l = active_language(cx);
         let is_wv = system == DrmSystem::Widevine;
         let (
             card_id,
@@ -47,9 +48,9 @@ impl LicenseView {
                 "lic-enable-wv",
                 "paste-license-wv-url-btn",
                 "lic-browse-wvd",
-                i18n::license_wv_url_label(l),
-                i18n::license_wv_device_label(l),
-                i18n::license_pick_wvd(l),
+                i18n::license::wv_url_label(l),
+                i18n::license::wv_device_label(l),
+                i18n::license::pick_wvd(l),
                 self.enable_widevine,
                 &self.wv_url_input,
                 &self.wv_device_input,
@@ -61,9 +62,9 @@ impl LicenseView {
                 "lic-enable-pr",
                 "paste-license-pr-url-btn",
                 "lic-browse-prd",
-                i18n::license_pr_url_label(l),
-                i18n::license_pr_device_label(l),
-                i18n::license_pick_prd(l),
+                i18n::license::pr_url_label(l),
+                i18n::license::pr_device_label(l),
+                i18n::license::pick_prd(l),
                 self.enable_playready,
                 &self.pr_url_input,
                 &self.pr_device_input,
@@ -97,7 +98,7 @@ impl LicenseView {
                             .child(
                                 Switch::new(switch_id)
                                     .checked(enabled)
-                                    .accessibility_label(i18n::license_enable_a11y(l, title))
+                                    .accessibility_label(i18n::license::enable_a11y(l, title))
                                     .on_change(cx.listener(move |this, v: &bool, _, cx| {
                                         if is_wv {
                                             this.enable_widevine = *v;
@@ -108,69 +109,49 @@ impl LicenseView {
                                     })),
                             ),
                     )
-                    .child(
-                        v_flex()
-                            .w_full()
-                            .min_w_0()
-                            .gap_1()
-                            .child(field_label(url_label, cx))
+                    .child(labeled_field(
+                        url_label,
+                        Input::new(url_input)
+                            .small()
+                            .disabled(!enabled)
+                            .suffix(paste_btn),
+                        cx,
+                    ))
+                    .child(labeled_field(
+                        device_label,
+                        h_flex()
+                            .gap_2()
                             .child(
-                                Input::new(url_input)
+                                div().flex_1().min_w_0().child(
+                                    Input::new(device_input)
+                                        .cleanable(enabled)
+                                        .disabled(!enabled)
+                                        .small(),
+                                ),
+                            )
+                            .child(
+                                Button::new(browse_id)
+                                    .outline()
                                     .small()
+                                    .label(i18n::common::browse(l))
                                     .disabled(!enabled)
-                                    .suffix(paste_btn),
+                                    .on_click(cx.listener(move |_, _, window, cx| {
+                                        pick_into_input(
+                                            file_prompt,
+                                            dev_target.clone(),
+                                            window,
+                                            cx,
+                                        );
+                                    })),
                             ),
-                    )
-                    .child(
-                        v_flex()
-                            .w_full()
-                            .min_w_0()
-                            .gap_1()
-                            .child(field_label(device_label, cx))
-                            .child(
-                                h_flex()
-                                    .gap_2()
-                                    .child(
-                                        div().flex_1().min_w_0().child(
-                                            Input::new(device_input)
-                                                .cleanable(enabled)
-                                                .disabled(!enabled)
-                                                .small(),
-                                        ),
-                                    )
-                                    .child(
-                                        Button::new(browse_id)
-                                            .outline()
-                                            .small()
-                                            .label(i18n::browse(l))
-                                            .disabled(!enabled)
-                                            .on_click(cx.listener(move |_, _, window, cx| {
-                                                let target = dev_target.clone();
-                                                pick_path(
-                                                    file_prompt,
-                                                    false,
-                                                    window,
-                                                    cx,
-                                                    move |path, window, cx| {
-                                                        target.update(cx, |s, cx| {
-                                                            s.set_value(
-                                                                path.display().to_string(),
-                                                                window,
-                                                                cx,
-                                                            );
-                                                        });
-                                                    },
-                                                );
-                                            })),
-                                    ),
-                            ),
-                    ),
+                        cx,
+                    )),
             )
             .into_any_element()
     }
 
     pub(super) fn render_form(&self, window: &Window, cx: &mut Context<Self>) -> AnyElement {
-        let l = lang(cx);
+        let l = active_language(cx);
         let input_source = self.input_source.clone();
         let source_target = self.input_source.clone();
         let source_paste_btn = input_paste_button(
@@ -200,7 +181,7 @@ impl LicenseView {
             .into_any_element();
 
         let options_section = collapsible_section(
-            i18n::extra_options(l),
+            i18n::common::extra_options(l),
             "lic-options-toggle",
             "lic-options-collapsible",
             self.options_open,
@@ -231,19 +212,13 @@ impl LicenseView {
                             Button::new("lic-browse-input")
                                 .outline()
                                 .icon(Icon::new(LucideIcon::FolderOpen))
-                                .label(i18n::browse(l))
+                                .label(i18n::common::browse(l))
                                 .on_click(cx.listener(move |_, _, window, cx| {
-                                    let target = input_source.clone();
-                                    pick_path(
-                                        i18n::license_pick_input(lang(cx)),
-                                        false,
+                                    pick_into_input(
+                                        i18n::license::pick_input(active_language(cx)),
+                                        input_source.clone(),
                                         window,
                                         cx,
-                                        move |path, window, cx| {
-                                            target.update(cx, |s, cx| {
-                                                s.set_value(path.display().to_string(), window, cx);
-                                            });
-                                        },
                                     );
                                 })),
                         )
@@ -252,9 +227,9 @@ impl LicenseView {
                                 .primary()
                                 .icon(Icon::new(LucideIcon::KeyRound))
                                 .label(if self.requesting {
-                                    i18n::license_requesting_keys(l)
+                                    i18n::license::requesting_keys(l)
                                 } else {
-                                    i18n::license_request_keys(l)
+                                    i18n::license::request_keys(l)
                                 })
                                 .loading(self.requesting)
                                 .disabled(self.requesting || headers_error.is_some())

@@ -1,13 +1,11 @@
 use gpui_kit::{
-    AnyElement, ClipboardItem, Context, IntoElement, ParentElement, SharedString, Styled, Window,
+    AnyElement, Context, IntoElement, ParentElement, SharedString, Styled, Window,
     assets::IconName as LucideIcon,
     component::{
-        ActiveTheme as _, Icon, Sizable as _, Size, WindowExt as _,
+        ActiveTheme as _, Sizable as _, Size,
         alert::Alert,
-        button::{Button, ButtonVariants as _},
         group_box::{GroupBox, GroupBoxVariants as _},
         h_flex,
-        notification::Notification,
         tag::Tag,
         v_flex,
     },
@@ -15,14 +13,17 @@ use gpui_kit::{
     prelude::FluentBuilder as _,
 };
 
-use super::SaveView;
+use super::{SaveToLicenseEvent, SaveView};
 use crate::{
-    app::SaveToLicenseEvent,
-    drm::DrmSystem,
-    i18n::{self, lang},
-    motion::card_enter,
-    settings::SettingsGlobal,
-    widgets::{bordered_list, card_title, field_label, multiline_textarea},
+    core::{
+        drm::DrmSystem,
+        settings::{SettingsGlobal, active_language},
+    },
+    i18n,
+    ui::widgets::{
+        bordered_list, card_enter, card_title, copy_button, ellipsis_div, icon_button,
+        labeled_field, multiline_textarea,
+    },
 };
 
 impl SaveView {
@@ -60,7 +61,7 @@ impl SaveView {
             return None;
         }
 
-        let l = lang(cx);
+        let l = active_language(cx);
         let settings = &cx.global::<SettingsGlobal>().0;
         let wv_ready = settings.has_widevine_device();
         let pr_ready = settings.has_playready_device();
@@ -73,10 +74,9 @@ impl SaveView {
             .required_kids
             .iter()
             .enumerate()
-            .map(|(row_idx, k)| {
+            .map(|(row_ix, k)| {
                 let sys_labels: Vec<&str> = k.systems.iter().map(|s| s.label(l)).collect();
                 let key_ready = ready_key_map.is_some_and(|m| m.contains_key(&k.kid));
-                let copy_kid = k.kid.clone();
                 let preferred_pssh = Self::preferred_pssh_box(&k.pssh_boxes, wv_ready, pr_ready);
 
                 h_flex()
@@ -87,7 +87,7 @@ impl SaveView {
                     .gap_2()
                     .px_3()
                     .py_2()
-                    .when(row_idx > 0, |el| {
+                    .when(row_ix > 0, |el| {
                         el.border_t_1().border_color(cx.theme().border)
                     })
                     .child(
@@ -105,16 +105,10 @@ impl SaveView {
                                 }))
                             })
                             .child(
-                                div()
-                                    .flex_1()
-                                    .min_w_0()
-                                    .overflow_hidden()
-                                    .whitespace_nowrap()
-                                    .text_ellipsis()
+                                ellipsis_div(k.kid.clone())
                                     .font_family(cx.theme().mono_font_family.clone())
                                     .text_sm()
-                                    .text_color(cx.theme().foreground)
-                                    .child(k.kid.clone()),
+                                    .text_color(cx.theme().foreground),
                             ),
                     )
                     .child(
@@ -124,40 +118,28 @@ impl SaveView {
                             .gap_1()
                             .when_some(preferred_pssh, |el, (sys, b64)| {
                                 el.child(
-                                    Button::new(SharedString::from(format!("req-kid-{}", k.kid)))
-                                        .ghost()
-                                        .small()
-                                        .icon(Icon::new(LucideIcon::KeyRound))
-                                        .accessibility_label(
-                                            i18n::save_request_keys_in_license_a11y(
-                                                l,
-                                                sys.label(l),
-                                            ),
-                                        )
-                                        .on_click(cx.listener(move |_this, _, _window, cx| {
+                                    icon_button(
+                                        SharedString::from(format!("req-kid-{}", k.kid)),
+                                        LucideIcon::KeyRound,
+                                        i18n::save::request_keys_in_license_a11y(l, sys.label(l)),
+                                    )
+                                    .on_click(cx.listener(
+                                        move |_, _, _, cx| {
                                             cx.emit(SaveToLicenseEvent {
                                                 pssh_base64: b64.clone(),
                                                 system: sys,
                                             });
-                                        })),
+                                        },
+                                    )),
                                 )
                             })
-                            .child(
-                                Button::new(SharedString::from(format!("copy-req-kid-{}", k.kid)))
-                                    .ghost()
-                                    .small()
-                                    .icon(Icon::new(LucideIcon::Copy))
-                                    .accessibility_label(i18n::save_copy_kid_a11y(l))
-                                    .on_click(move |_, window, cx| {
-                                        cx.write_to_clipboard(ClipboardItem::new_string(
-                                            copy_kid.clone(),
-                                        ));
-                                        window.push_notification(
-                                            Notification::info(i18n::save_copied_kid(lang(cx))),
-                                            cx,
-                                        );
-                                    }),
-                            ),
+                            .child(copy_button(
+                                SharedString::from(format!("copy-req-kid-{}", k.kid)),
+                                k.kid.clone(),
+                                i18n::save::copy_kid_a11y(l),
+                                i18n::save::copied_kid,
+                                false,
+                            )),
                     )
                     .into_any_element()
             })
@@ -173,12 +155,12 @@ impl SaveView {
                 .w_full()
                 .min_w_0()
                 .gap_3()
-                .child(card_title(i18n::save_decryption_title(l), cx))
+                .child(card_title(i18n::save::decryption_title(l), cx))
                 .when_some(enc.has_unsupported.as_ref(), |el, unsupported| {
                     el.child(
                         Alert::warning(
                             "encrypted-unsupported-alert",
-                            i18n::save_unsupported_encryption_alert(l, unsupported),
+                            i18n::save::unsupported_encryption_alert(l, unsupported),
                         )
                         .with_size(Size::Small),
                     )
@@ -190,38 +172,31 @@ impl SaveView {
                             div()
                                 .text_xs()
                                 .text_color(cx.theme().muted_foreground)
-                                .child(i18n::save_hls_auto_decrypt(l)),
+                                .child(i18n::save::hls_auto_decrypt(l)),
                         )
                     },
                 )
                 .when(!kid_rows.is_empty(), |el| {
-                    el.child(
-                        v_flex()
-                            .w_full()
-                            .min_w_0()
-                            .gap_1p5()
-                            .child(field_label(i18n::save_required_kids(l, kid_count), cx))
-                            .child(bordered_list(kid_rows, cx)),
-                    )
+                    el.child(labeled_field(
+                        i18n::save::required_kids(l, kid_count),
+                        bordered_list(kid_rows, cx),
+                        cx,
+                    ))
                 })
                 .when(!enc.probe_errors.is_empty(), |el| {
                     el.child(
                         div()
                             .text_xs()
                             .text_color(cx.theme().muted_foreground)
-                            .child(i18n::save_probe_note(l, &enc.probe_errors.join("; "))),
+                            .child(i18n::save::probe_note(l, &enc.probe_errors.join("; "))),
                     )
                 })
                 .when(show_manual_keys, |el| {
-                    el.child(
+                    el.child(labeled_field(
+                        i18n::save::decryption_keys(l, manual_key_count),
                         v_flex()
                             .w_full()
                             .min_w_0()
-                            .gap_1()
-                            .child(field_label(
-                                i18n::save_decryption_keys(l, manual_key_count),
-                                cx,
-                            ))
                             .child(multiline_textarea(
                                 &self.manual_keys_input,
                                 false,
@@ -233,7 +208,8 @@ impl SaveView {
                                     Alert::error("manual-keys-error", err).with_size(Size::Small),
                                 ))
                             }),
-                    )
+                        cx,
+                    ))
                 }),
         );
 

@@ -2,7 +2,7 @@ mod browser;
 mod cookies;
 mod results;
 
-use std::sync::Arc;
+use std::{path::PathBuf, sync::Arc};
 
 use gpui_kit::{
     AnyElement, AppContext as _, Context, Entity, EventEmitter, IntoElement, ParentElement, Render,
@@ -20,26 +20,35 @@ use gpui_kit::{
     div,
     prelude::FluentBuilder as _,
 };
-use vsd::tokio::sync::mpsc;
+use vsd::tokio::{runtime::Runtime, sync::mpsc};
 
 use self::{
     browser::{
         CaptureEvent, CaptureOptions, CaptureSessionHandle, CapturedRequest,
-        DEFAULT_CAPTURE_EXTENSIONS, starts_capture_session, upsert_captured_request,
+        DEFAULT_CAPTURE_EXTENSIONS, start_capture_session, upsert_captured_request,
     },
     cookies::{CookiesFileSelection, load_cookies_button, render_cookies_badge},
 };
 use crate::{
-    app::CaptureToSaveEvent,
-    downloads::DownloadManager,
-    i18n::{self, lang},
-    settings::SettingsGlobal,
-    util::non_empty_str,
-    widgets::{input_paste_button, page_header, paste_clipboard_into_input, pick_path},
+    core::{
+        settings::{SettingsGlobal, active_language},
+        util::non_empty_str,
+    },
+    i18n,
+    ui::widgets::{input_paste_button, page_header, paste_clipboard_into_input, pick_path},
 };
 
+/// Event emitted when `CaptureView` forwards a captured request to `SaveView`.
+#[derive(Debug, Clone)]
+pub struct CaptureToSaveEvent {
+    pub url: String,
+    pub headers: Vec<(String, String)>,
+    pub cookies_netscape: Option<String>,
+    pub cookies_file: Option<PathBuf>,
+}
+
 pub struct CaptureView {
-    download_manager: Arc<DownloadManager>,
+    runtime: Arc<Runtime>,
 
     url_input: Entity<InputState>,
     cookies: CookiesFileSelection,
@@ -55,15 +64,12 @@ pub struct CaptureView {
 impl EventEmitter<CaptureToSaveEvent> for CaptureView {}
 
 impl CaptureView {
-    pub fn new(
-        download_manager: Arc<DownloadManager>,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> Self {
+    pub fn new(runtime: Arc<Runtime>, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let default_cookies = cx.global::<SettingsGlobal>().0.cookies_path.clone();
 
         let url_input = cx.new(|cx| {
-            InputState::new(window, cx).placeholder(i18n::capture_url_placeholder(lang(cx)))
+            InputState::new(window, cx)
+                .placeholder(i18n::capture::url_placeholder(active_language(cx)))
         });
 
         let sub_url = cx.subscribe_in(
@@ -85,7 +91,7 @@ impl CaptureView {
         let cookies = CookiesFileSelection::from_default(default_cookies);
 
         Self {
-            download_manager,
+            runtime,
             url_input,
             cookies,
             capturing: false,
@@ -109,7 +115,7 @@ impl CaptureView {
     fn browse_cookies_file(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let entity = cx.entity().downgrade();
         pick_path(
-            i18n::pick_cookies_prompt(lang(cx)),
+            i18n::common::pick_cookies_prompt(active_language(cx)),
             false,
             window,
             cx,
@@ -129,7 +135,7 @@ impl CaptureView {
 
         let url = self.url_input.read(cx).value().trim().to_string();
         if url.is_empty() {
-            self.status_error = Some(i18n::capture_err_empty_url(lang(cx)).to_string());
+            self.status_error = Some(i18n::capture::err_empty_url(active_language(cx)).to_string());
             cx.notify();
             return;
         }
@@ -157,7 +163,7 @@ impl CaptureView {
         self.status_error = None;
 
         let (tx, mut rx) = mpsc::unbounded_channel();
-        let handle = starts_capture_session(self.download_manager.runtime(), opts, tx);
+        let handle = start_capture_session(&self.runtime, opts, tx);
         self.active_session = Some(handle);
         cx.notify();
 
@@ -206,7 +212,7 @@ impl CaptureView {
     }
 
     fn render_controls(&self, cx: &mut Context<Self>) -> AnyElement {
-        let l = lang(cx);
+        let l = active_language(cx);
         let paste_btn = input_paste_button(
             "paste-capture-url-btn",
             self.capturing,
@@ -257,7 +263,7 @@ impl CaptureView {
                                 Button::new("stop-capture-btn")
                                     .danger()
                                     .icon(Icon::new(LucideIcon::Close))
-                                    .label(i18n::capture_stop(l))
+                                    .label(i18n::capture::stop(l))
                                     .on_click(cx.listener(|this, _, _, cx| {
                                         this.stop_capture(cx);
                                     }))
@@ -265,7 +271,7 @@ impl CaptureView {
                                 Button::new("start-capture-btn")
                                     .primary()
                                     .icon(Icon::new(LucideIcon::Radar))
-                                    .label(i18n::capture_start(l))
+                                    .label(i18n::capture::start(l))
                                     .on_click(cx.listener(|this, _, window, cx| {
                                         this.start_capture(window, cx);
                                     }))
@@ -284,6 +290,7 @@ impl CaptureView {
 
 impl Render for CaptureView {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let l = active_language(cx);
         v_flex()
             .size_full()
             .flex_1()
@@ -292,8 +299,8 @@ impl Render for CaptureView {
             .p_6()
             .gap_5()
             .child(div().flex_shrink_0().child(page_header(
-                i18n::capture_title(lang(cx)),
-                i18n::capture_subtitle(lang(cx)),
+                i18n::capture::title(l),
+                i18n::capture::subtitle(l),
                 None,
                 cx,
             )))

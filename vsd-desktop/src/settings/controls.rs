@@ -17,10 +17,11 @@ use gpui_kit::{
     px,
 };
 
-use super::{AppSettings, SettingsGlobal, SettingsView, update_and_save_settings};
+use super::SettingsView;
 use crate::{
-    i18n::{self, lang},
-    widgets::pick_path,
+    core::settings::{AppSettings, SettingsGlobal, active_language, update_and_save_settings},
+    i18n,
+    ui::widgets::pick_path,
 };
 
 impl SettingsView {
@@ -100,12 +101,13 @@ impl SettingsView {
     pub(super) fn ffmpeg_text_input(
         window: &mut Window,
         cx: &mut Context<Self>,
+        placeholder: &'static str,
         initial: String,
         subscriptions: &mut Vec<Subscription>,
     ) -> Entity<InputState> {
         let input = cx.new(|cx| {
             InputState::new(window, cx)
-                .placeholder("Auto-detected from PATH, or enter executable path")
+                .placeholder(placeholder)
                 .default_value(initial)
         });
         let sub = cx.subscribe_in(
@@ -207,45 +209,61 @@ pub(super) fn setting_row(
     control: AnyElement,
     cx: &App,
 ) -> AnyElement {
-    h_flex()
-        .w_full()
-        .items_center()
-        .justify_between()
-        .gap_6()
-        .child(
-            v_flex()
-                .flex_1()
-                .min_w_0()
-                .gap_1()
-                .child(
-                    h_flex()
-                        .items_center()
-                        .gap_2()
-                        .child(
-                            Icon::new(icon)
-                                .small()
-                                .text_color(cx.theme().muted_foreground),
-                        )
-                        .child(div().text_sm().font_medium().child(title)),
-                )
-                .when_some(description, |el, desc| {
-                    el.child(
-                        div()
-                            .text_xs()
-                            .text_color(cx.theme().muted_foreground)
-                            .child(desc),
+    setting_row_with_extra(icon, title, description, None, false, control, cx)
+}
+
+pub(super) fn setting_row_with_extra(
+    icon: LucideIcon,
+    title: &'static str,
+    description: Option<&'static str>,
+    extra: Option<AnyElement>,
+    align_top: bool,
+    control: AnyElement,
+    cx: &App,
+) -> AnyElement {
+    let row = h_flex().w_full().justify_between().gap_6().map(|el| {
+        if align_top {
+            el.items_start()
+        } else {
+            el.items_center()
+        }
+    });
+
+    row.child(
+        v_flex()
+            .flex_1()
+            .min_w_0()
+            .gap_1()
+            .child(
+                h_flex()
+                    .items_center()
+                    .gap_2()
+                    .child(
+                        Icon::new(icon)
+                            .small()
+                            .text_color(cx.theme().muted_foreground),
                     )
-                }),
-        )
-        .child(control)
-        .into_any_element()
+                    .child(div().text_sm().font_medium().child(title)),
+            )
+            .when_some(description, |el, desc| {
+                el.child(
+                    div()
+                        .text_xs()
+                        .text_color(cx.theme().muted_foreground)
+                        .child(desc),
+                )
+            })
+            .children(extra),
+    )
+    .child(control)
+    .into_any_element()
 }
 
 pub(super) fn open_directory(path: PathBuf, window: &mut Window, cx: &mut App) {
     if path.is_dir() {
         cx.open_with_system(&path);
     } else {
-        let msg = i18n::dir_not_found(lang(cx), &path.display().to_string());
+        let msg = i18n::common::dir_not_found(active_language(cx), &path.display().to_string());
         window.push_notification(Notification::warning(msg), cx);
     }
 }
@@ -288,38 +306,23 @@ pub(super) fn render_setting_control(
         .into_any_element()
 }
 
-pub(super) struct BrowseSpec {
-    pub id: &'static str,
-    pub title: &'static str,
-    pub pick_directories: bool,
-}
-
+#[allow(clippy::too_many_arguments)]
 pub(super) fn render_browse_control(
-    spec: BrowseSpec,
-    input: &Entity<InputState>,
-    on_pick: fn(&mut AppSettings, PathBuf),
-    suffix: Option<AnyElement>,
-    cx: &App,
-) -> AnyElement {
-    render_browse_control_with_after(spec, input, on_pick, suffix, None::<fn(&mut App)>, cx)
-}
-
-pub(super) fn render_browse_control_with_after(
-    spec: BrowseSpec,
+    id: &'static str,
+    browse_title: &'static str,
+    pick_directories: bool,
     input: &Entity<InputState>,
     on_pick: fn(&mut AppSettings, PathBuf),
     suffix: Option<AnyElement>,
     after_pick: Option<impl Fn(&mut App) + Clone + 'static>,
     cx: &App,
 ) -> AnyElement {
-    let browse_title = spec.title;
-    let pick_directories = spec.pick_directories;
     let input_for_click = input.clone();
-    let browse_btn = Button::new(SharedString::from(format!("browse-{}", spec.id)))
+    let browse_btn = Button::new(SharedString::from(format!("browse-{id}")))
         .w_full()
         .outline()
         .small()
-        .label(i18n::browse(lang(cx)))
+        .label(i18n::common::browse(active_language(cx)))
         .on_click(move |_, window, cx| {
             let input_inner = input_for_click.clone();
             let after_inner = after_pick.clone();

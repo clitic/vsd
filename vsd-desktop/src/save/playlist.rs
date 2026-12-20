@@ -6,9 +6,11 @@ use vsd::{
     playlist::{MasterPlaylist, MediaPlaylist, MediaType},
 };
 
-use crate::{
+use crate::core::{
     drm::{StreamEncryptionInfo, inspect_streams_encryption},
-    settings::{MAX_RETRIES, MAX_THREADS, MIN_RETRIES, MIN_THREADS, build_http_client},
+    http::build_http_client,
+    settings::{MAX_RETRIES, MAX_THREADS, MIN_RETRIES, MIN_THREADS},
+    stream::{fmt_bandwidth_kbps, fmt_channels, fmt_frame_rate},
     util::{non_empty_str, split_hms},
 };
 
@@ -104,65 +106,6 @@ pub(super) struct StreamSummary {
     pub live: bool,
 }
 
-fn owned_non_empty(value: Option<&str>) -> Option<String> {
-    non_empty_str(value).map(str::to_owned)
-}
-
-fn fmt_bandwidth_kbps(bandwidth: Option<u64>) -> Option<String> {
-    bandwidth.and_then(|b| {
-        let kbps = b / 1000;
-        (kbps > 0).then(|| format!("{kbps} kbps"))
-    })
-}
-
-fn fmt_frame_rate(frame_rate: Option<f32>) -> Option<String> {
-    frame_rate
-        .filter(|fps| *fps > 0.0)
-        .map(|fps| format!("{fps:.0} fps"))
-}
-
-fn fmt_channels(channels: Option<f32>) -> Option<String> {
-    channels.filter(|ch| *ch > 0.0).map(|ch| format!("{ch} ch"))
-}
-
-/// Formats a middot-separated stream summary for download rows and per-stream progress bars.
-pub fn format_stream_label(stream: &MediaPlaylist) -> String {
-    let resolution = stream.resolution.map(|(w, h)| format!("{w}x{h}"));
-    let language = owned_non_empty(stream.language.as_deref());
-    let bandwidth = fmt_bandwidth_kbps(stream.bandwidth);
-    let codec = owned_non_empty(stream.codecs.as_deref());
-    let fps = fmt_frame_rate(stream.frame_rate);
-    let channels = fmt_channels(stream.channels);
-
-    let mut parts: Vec<String> = Vec::with_capacity(5);
-    match stream.media_type {
-        MediaType::Video => {
-            parts.push("video".to_owned());
-            parts.extend([resolution, bandwidth, codec, fps].into_iter().flatten());
-        }
-        MediaType::Audio => {
-            parts.push("audio".to_owned());
-            parts.extend([language, bandwidth, codec, channels].into_iter().flatten());
-        }
-        MediaType::Subtitles => {
-            parts.push("subtitles".to_owned());
-            let format = codec.or_else(|| owned_non_empty(Some(stream.extension())));
-            parts.extend([language, bandwidth, format].into_iter().flatten());
-        }
-        MediaType::Undefined => {
-            parts.push("other".to_owned());
-            let uri = owned_non_empty(Some(stream.uri.as_str()));
-            parts.extend(
-                [language, resolution, bandwidth, codec, uri]
-                    .into_iter()
-                    .flatten(),
-            );
-        }
-    }
-
-    parts.join(" \u{00b7} ")
-}
-
 pub(super) fn summarize_stream(index: usize, stream: &MediaPlaylist) -> StreamSummary {
     let primary_label = match stream.media_type {
         MediaType::Video => stream
@@ -176,7 +119,9 @@ pub(super) fn summarize_stream(index: usize, stream: &MediaPlaylist) -> StreamSu
     };
 
     let bandwidth_label = fmt_bandwidth_kbps(stream.bandwidth).unwrap_or_else(|| "-".to_owned());
-    let codecs_label = owned_non_empty(stream.codecs.as_deref()).unwrap_or_else(|| "-".to_owned());
+    let codecs_label = non_empty_str(stream.codecs.as_deref())
+        .map(str::to_owned)
+        .unwrap_or_else(|| "-".to_owned());
 
     let extra_label = match stream.media_type {
         MediaType::Video => fmt_frame_rate(stream.frame_rate).unwrap_or_else(|| "-".to_owned()),

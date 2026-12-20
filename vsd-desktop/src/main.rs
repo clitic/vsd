@@ -3,17 +3,13 @@
 mod about;
 mod app;
 mod capture;
+mod core;
 mod downloads;
-mod drm;
 mod i18n;
 mod license;
-mod motion;
-mod muxer;
 mod save;
 mod settings;
-mod theme;
-mod util;
-mod widgets;
+mod ui;
 
 use gpui_kit::{
     AppContext as _, TaskExt as _, WindowBounds, WindowOptions, component::TitleBar, px, size,
@@ -21,8 +17,8 @@ use gpui_kit::{
 
 use crate::{
     app::VsdApp,
-    settings::{SettingsGlobal, load_settings},
-    theme::apply_dracula_theme,
+    core::settings::{SettingsGlobal, load_settings},
+    ui::theme::apply_dracula_theme,
 };
 
 fn main() {

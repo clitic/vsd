@@ -13,7 +13,7 @@ use super::{
     DownloadJobSnapshot, DownloadStatus, DownloadsView, StreamDownloadStatus,
     StreamProgressSnapshot,
 };
-use crate::i18n::{self, lang};
+use crate::{core::settings::active_language, i18n, ui::widgets::ellipsis_div};
 
 impl DownloadsView {
     fn progress_color(status: DownloadStatus, cx: &App) -> Hsla {
@@ -61,9 +61,10 @@ impl DownloadsView {
             | StreamDownloadStatus::Downloading
             | StreamDownloadStatus::Paused
             | StreamDownloadStatus::Completed => None,
-            StreamDownloadStatus::Failed => {
-                Some((i18n::downloads_stream_failed(lang(cx)), Tag::danger()))
-            }
+            StreamDownloadStatus::Failed => Some((
+                i18n::downloads::stream_failed(active_language(cx)),
+                Tag::danger(),
+            )),
         }
     }
 
@@ -77,7 +78,7 @@ impl DownloadsView {
     }
 
     pub(super) fn render_progress_stack(job: &DownloadJobSnapshot, cx: &App) -> AnyElement {
-        let l = lang(cx);
+        let l = active_language(cx);
         let id = job.id;
         let is_muxing = matches!(job.status, DownloadStatus::Muxing);
         let overall_color = Self::progress_color(job.status, cx);
@@ -92,7 +93,7 @@ impl DownloadsView {
             DownloadStatus::Queued | DownloadStatus::Downloading => LucideIcon::Download,
         };
         let overall_right = if is_muxing {
-            i18n::downloads_status_label(l, DownloadStatus::Muxing).to_owned()
+            DownloadStatus::Muxing.label(l).to_owned()
         } else {
             format!("{:.1}%", job.overall_percent)
         };
@@ -119,7 +120,7 @@ impl DownloadsView {
                                     .text_xs()
                                     .font_medium()
                                     .text_color(fg)
-                                    .child(i18n::downloads_overall(l)),
+                                    .child(i18n::downloads::overall(l)),
                             ),
                     )
                     .child(
@@ -136,7 +137,7 @@ impl DownloadsView {
                     .value(job.overall_percent)
                     .loading(is_muxing)
                     .color(overall_color)
-                    .accessibility_label(i18n::downloads_overall_prog_a11y(l))
+                    .accessibility_label(i18n::downloads::overall_prog_a11y(l))
                     .small(),
             );
 
@@ -158,7 +159,7 @@ impl DownloadsView {
                     if all_streams_done {
                         (
                             LucideIcon::ListChecks,
-                            i18n::downloads_all_streams_done(l, total_streams),
+                            i18n::downloads::all_streams_done(l, total_streams),
                             None,
                             "100.0%".to_string(),
                             100.0f32,
@@ -166,7 +167,7 @@ impl DownloadsView {
                         )
                     } else {
                         let label = if total_streams > 1 {
-                            i18n::downloads_stream_item_label(
+                            i18n::downloads::stream_item_label(
                                 l,
                                 stream_ix + 1,
                                 total_streams,
@@ -205,17 +206,7 @@ impl DownloadsView {
                                     .gap_1p5()
                                     .items_center()
                                     .child(Icon::new(sub_icon).xsmall().text_color(muted))
-                                    .child(
-                                        div()
-                                            .flex_1()
-                                            .min_w_0()
-                                            .overflow_hidden()
-                                            .whitespace_nowrap()
-                                            .text_ellipsis()
-                                            .text_xs()
-                                            .text_color(muted)
-                                            .child(sub_label),
-                                    ),
+                                    .child(ellipsis_div(sub_label).text_xs().text_color(muted)),
                             )
                             .child(
                                 h_flex()
@@ -243,7 +234,7 @@ impl DownloadsView {
                         Progress::new(("job-stream-subprog", id))
                             .value(sub_percent)
                             .color(sub_color)
-                            .accessibility_label(i18n::downloads_stream_prog_a11y(l))
+                            .accessibility_label(i18n::downloads::stream_prog_a11y(l))
                             .with_size(Size::XSmall),
                     )
             })

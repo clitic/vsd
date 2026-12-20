@@ -1,292 +1,361 @@
 mod controls;
 mod sections;
-mod view;
 
-pub use view::SettingsView;
+use std::path::PathBuf;
 
-use gpui_kit::{App, Global};
-use serde::{Deserialize, Serialize};
-use std::{
-    fs,
-    path::{Path, PathBuf},
-    sync::Arc,
-    time::Duration,
-};
-use vsd::{
-    cookie::Cookies,
-    reqwest::{
-        Client, Proxy, Url,
-        cookie::Jar,
-        header::{HeaderMap, HeaderName, HeaderValue},
+use gpui_kit::{
+    App, AppContext as _, Context, Entity, InteractiveElement as _, IntoElement, ParentElement,
+    Render, Styled, Subscription, Window,
+    assets::IconName as LucideIcon,
+    component::{
+        Disableable as _, Icon, Sizable as _, WindowExt as _,
+        button::Button,
+        input::{InputEvent, InputState, TextareaState},
+        notification::Notification,
+        scroll::ScrollableElement as _,
+        v_flex,
     },
 };
 
 use crate::{
-    i18n::Language,
-    util::{atomic_write_json, non_empty_path, non_empty_str},
+    core::{
+        http::{format_headers_lines, parse_headers_lines},
+        settings::{
+            AppSettings, MAX_CONCURRENT_DOWNLOADS, MAX_RETRIES, MAX_THREADS,
+            MIN_CONCURRENT_DOWNLOADS, MIN_RETRIES, MIN_THREADS, SettingsGlobal, active_language,
+            data_dir_path, default_download_dir, update_and_save_settings,
+        },
+        util::{non_empty_path, opt_path_string},
+    },
+    i18n::{self, Language},
+    ui::widgets::page_header,
 };
 
-pub const MIN_THREADS: u8 = 1;
-pub const MAX_THREADS: u8 = 16;
-pub const MIN_RETRIES: u8 = 1;
-pub const MAX_RETRIES: u8 = 20;
-pub const MIN_CONCURRENT_DOWNLOADS: u8 = 1;
-pub const MAX_CONCURRENT_DOWNLOADS: u8 = 5;
+pub struct SettingsView {
+    default_settings: AppSettings,
+    last_lang: Language,
+    pub(super) auto_ffmpeg_path: Option<PathBuf>,
+    pub(super) custom_ffmpeg_missing: bool,
 
-/// Application settings stored in GPUI global state so views and the Settings
-/// screen stay synchronized without tight coupling.
-pub struct SettingsGlobal(pub AppSettings);
-
-impl Global for SettingsGlobal {}
-
-/// Update `SettingsGlobal` and persist settings to disk when the value changed.
-pub fn update_and_save_settings<F>(cx: &mut App, mutate: F) -> Result<(), String>
-where
-    F: FnOnce(&mut AppSettings),
-{
-    let mut next = cx.global::<SettingsGlobal>().0.clone();
-    mutate(&mut next);
-    if next == cx.global::<SettingsGlobal>().0 {
-        return Ok(());
-    }
-    cx.global_mut::<SettingsGlobal>().0 = next.clone();
-    let save_res = save_settings(&next);
-    cx.refresh_windows();
-    save_res
+    pub(super) download_dir_input: Entity<InputState>,
+    pub(super) data_dir_input: Entity<InputState>,
+    pub(super) ffmpeg_path_input: Entity<InputState>,
+    pub(super) proxy_input: Entity<InputState>,
+    pub(super) threads_input: Entity<InputState>,
+    pub(super) retries_input: Entity<InputState>,
+    pub(super) max_concurrent_input: Entity<InputState>,
+    pub(super) widevine_device_input: Entity<InputState>,
+    pub(super) playready_device_input: Entity<InputState>,
+    pub(super) default_cookies_input: Entity<InputState>,
+    pub(super) default_headers_input: Entity<TextareaState>,
+    pub(super) headers_error: Option<String>,
+    _subscriptions: Vec<Subscription>,
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-#[serde(default)]
-pub struct AppSettings {
-    pub language: Language,
-    pub download_dir: PathBuf,
-    pub ffmpeg_path: Option<PathBuf>,
-    pub concurrent_downloads: u8,
-    pub threads: u8,
-    pub retries: u8,
-    pub proxy: Option<String>,
-    pub cookies_path: Option<PathBuf>,
-    pub headers: Vec<(String, String)>,
-    pub widevine_device: Option<PathBuf>,
-    pub playready_device: Option<PathBuf>,
-}
+impl SettingsView {
+    pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
+        let default_settings = AppSettings::default();
+        let initial = cx.global::<SettingsGlobal>().0.clone();
+        let l = initial.language;
+        let auto_ffmpeg_path = vsd::find_ffmpeg();
+        let custom_ffmpeg_missing =
+            non_empty_path(initial.ffmpeg_path.as_deref()).is_some_and(|p| !p.exists());
+        let mut subscriptions = Vec::new();
 
-impl Default for AppSettings {
-    fn default() -> Self {
+        subscriptions.push(
+            cx.observe_global_in::<SettingsGlobal>(window, |this, window, cx| {
+                let settings = &cx.global::<SettingsGlobal>().0;
+                if non_empty_path(settings.ffmpeg_path.as_deref()).is_none() {
+                    this.custom_ffmpeg_missing = false;
+                }
+                let current_lang = settings.language;
+                if this.last_lang != current_lang {
+                    this.last_lang = current_lang;
+                    this.sync_placeholders(current_lang, window, cx);
+                }
+                cx.notify();
+            }),
+        );
+
+        let download_dir_input = Self::required_text_input(
+            window,
+            cx,
+            i18n::settings::download_dir_placeholder(l),
+            initial.download_dir.display().to_string(),
+            || default_download_dir().display().to_string(),
+            |s, val| {
+                s.download_dir = PathBuf::from(val);
+            },
+            &mut subscriptions,
+        );
+
+        let data_dir_input = cx.new(|cx| {
+            InputState::new(window, cx).default_value(data_dir_path().display().to_string())
+        });
+
+        let initial_ffmpeg = non_empty_path(initial.ffmpeg_path.as_deref())
+            .map(std::path::Path::to_path_buf)
+            .or_else(|| auto_ffmpeg_path.clone())
+            .map(|p| p.display().to_string())
+            .unwrap_or_default();
+        let ffmpeg_path_input = Self::ffmpeg_text_input(
+            window,
+            cx,
+            i18n::settings::ffmpeg_placeholder(l),
+            initial_ffmpeg,
+            &mut subscriptions,
+        );
+
+        let proxy_input = Self::optional_text_input(
+            window,
+            cx,
+            i18n::settings::proxy_placeholder(l),
+            initial.proxy.clone().unwrap_or_default(),
+            |s, val| s.proxy = val,
+            &mut subscriptions,
+        );
+
+        let threads_input = Self::number_setting_input(
+            window,
+            cx,
+            MIN_THREADS,
+            MAX_THREADS,
+            |s| s.threads,
+            |s, val| s.threads = val,
+            &mut subscriptions,
+        );
+
+        let retries_input = Self::number_setting_input(
+            window,
+            cx,
+            MIN_RETRIES,
+            MAX_RETRIES,
+            |s| s.retries,
+            |s, val| s.retries = val,
+            &mut subscriptions,
+        );
+
+        let max_concurrent_input = Self::number_setting_input(
+            window,
+            cx,
+            MIN_CONCURRENT_DOWNLOADS,
+            MAX_CONCURRENT_DOWNLOADS,
+            |s| s.concurrent_downloads,
+            |s, val| s.concurrent_downloads = val,
+            &mut subscriptions,
+        );
+
+        let widevine_device_input = Self::optional_text_input(
+            window,
+            cx,
+            i18n::settings::wvd_placeholder(l),
+            opt_path_string(initial.widevine_device.as_deref()),
+            |s, val| s.widevine_device = val.map(PathBuf::from),
+            &mut subscriptions,
+        );
+
+        let playready_device_input = Self::optional_text_input(
+            window,
+            cx,
+            i18n::settings::prd_placeholder(l),
+            opt_path_string(initial.playready_device.as_deref()),
+            |s, val| s.playready_device = val.map(PathBuf::from),
+            &mut subscriptions,
+        );
+
+        let default_cookies_input = Self::optional_text_input(
+            window,
+            cx,
+            i18n::common::cookies_path_placeholder(l),
+            opt_path_string(initial.cookies_path.as_deref()),
+            |s, val| s.cookies_path = val.map(PathBuf::from),
+            &mut subscriptions,
+        );
+
+        let default_headers_input = cx.new(|cx| {
+            TextareaState::new(window, cx)
+                .rows(3)
+                .placeholder(i18n::common::headers_placeholder(l))
+                .default_value(format_headers_lines(&initial.headers))
+        });
+        let headers_sub = cx.subscribe_in(
+            &default_headers_input,
+            window,
+            |this, input, event: &InputEvent, _window, cx| match event {
+                InputEvent::Change => {
+                    let raw = input.read(cx).value().to_string();
+                    match parse_headers_lines(&raw) {
+                        Ok(parsed) => {
+                            this.headers_error = None;
+                            let _ = update_and_save_settings(cx, |s| s.headers = parsed);
+                            cx.notify();
+                        }
+                        Err(err) => {
+                            this.headers_error = Some(err);
+                            cx.notify();
+                        }
+                    }
+                }
+                InputEvent::Blur => {
+                    let raw = input.read(cx).value().to_string();
+                    if let Err(err) = parse_headers_lines(&raw) {
+                        this.headers_error = Some(err);
+                        cx.notify();
+                    }
+                }
+                _ => {}
+            },
+        );
+        subscriptions.push(headers_sub);
+
         Self {
-            download_dir: default_download_dir(),
-            ffmpeg_path: None,
-            concurrent_downloads: 3,
-            threads: 5,
-            retries: 10,
-            proxy: None,
-            cookies_path: None,
-            headers: Vec::new(),
-            widevine_device: None,
-            playready_device: None,
-            language: Language::default(),
-        }
-    }
-}
-
-pub fn resolve_ffmpeg_path(configured: Option<&Path>) -> Option<PathBuf> {
-    non_empty_path(configured)
-        .filter(|p| p.exists())
-        .map(Path::to_path_buf)
-        .or_else(vsd::find_ffmpeg)
-}
-
-impl AppSettings {
-    pub fn resolved_ffmpeg(&self) -> Option<PathBuf> {
-        resolve_ffmpeg_path(self.ffmpeg_path.as_deref())
-    }
-
-    pub fn effective_download_dir(&self) -> PathBuf {
-        if self.download_dir.as_os_str().is_empty() {
-            default_download_dir()
-        } else {
-            self.download_dir.clone()
+            default_settings,
+            last_lang: l,
+            auto_ffmpeg_path,
+            custom_ffmpeg_missing,
+            download_dir_input,
+            data_dir_input,
+            ffmpeg_path_input,
+            proxy_input,
+            threads_input,
+            retries_input,
+            max_concurrent_input,
+            widevine_device_input,
+            playready_device_input,
+            default_cookies_input,
+            default_headers_input,
+            headers_error: None,
+            _subscriptions: subscriptions,
         }
     }
 
-    pub fn effective_threads(&self) -> u8 {
-        self.threads.clamp(MIN_THREADS, MAX_THREADS)
+    fn sync_placeholders(&self, l: Language, window: &mut Window, cx: &mut App) {
+        self.download_dir_input.update(cx, |inp, cx| {
+            inp.set_placeholder(i18n::settings::download_dir_placeholder(l), window, cx);
+        });
+        self.ffmpeg_path_input.update(cx, |inp, cx| {
+            inp.set_placeholder(i18n::settings::ffmpeg_placeholder(l), window, cx);
+        });
+        self.proxy_input.update(cx, |inp, cx| {
+            inp.set_placeholder(i18n::settings::proxy_placeholder(l), window, cx);
+        });
+        self.widevine_device_input.update(cx, |inp, cx| {
+            inp.set_placeholder(i18n::settings::wvd_placeholder(l), window, cx);
+        });
+        self.playready_device_input.update(cx, |inp, cx| {
+            inp.set_placeholder(i18n::settings::prd_placeholder(l), window, cx);
+        });
+        self.default_cookies_input.update(cx, |inp, cx| {
+            inp.set_placeholder(i18n::common::cookies_path_placeholder(l), window, cx);
+        });
+        self.default_headers_input.update(cx, |inp, cx| {
+            inp.set_placeholder(i18n::common::headers_placeholder(l), window, cx);
+        });
     }
 
-    pub fn effective_retries(&self) -> u8 {
-        self.retries.clamp(MIN_RETRIES, MAX_RETRIES)
+    pub(super) fn refresh_ffmpeg_status(&mut self, cx: &App) {
+        self.auto_ffmpeg_path = vsd::find_ffmpeg();
+        self.custom_ffmpeg_missing =
+            non_empty_path(cx.global::<SettingsGlobal>().0.ffmpeg_path.as_deref())
+                .is_some_and(|p| !p.exists());
     }
 
-    pub fn effective_concurrent_downloads(&self) -> usize {
-        self.concurrent_downloads
-            .clamp(MIN_CONCURRENT_DOWNLOADS, MAX_CONCURRENT_DOWNLOADS) as usize
-    }
+    fn reset_to_defaults(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let defaults = self.default_settings.clone();
+        self.headers_error = None;
+        let _ = update_and_save_settings(cx, |s| *s = defaults.clone());
+        self.refresh_ffmpeg_status(cx);
 
-    pub fn has_widevine_device(&self) -> bool {
-        non_empty_path(self.widevine_device.as_deref()).is_some()
-    }
+        self.download_dir_input.update(cx, |inp, cx| {
+            inp.set_value(defaults.download_dir.display().to_string(), window, cx);
+        });
+        self.ffmpeg_path_input.update(cx, |inp, cx| {
+            inp.set_value(
+                opt_path_string(self.auto_ffmpeg_path.as_deref()),
+                window,
+                cx,
+            );
+        });
+        self.proxy_input.update(cx, |inp, cx| {
+            inp.set_value(defaults.proxy.clone().unwrap_or_default(), window, cx);
+        });
+        self.threads_input.update(cx, |inp, cx| {
+            inp.set_value(defaults.threads.to_string(), window, cx);
+        });
+        self.retries_input.update(cx, |inp, cx| {
+            inp.set_value(defaults.retries.to_string(), window, cx);
+        });
+        self.max_concurrent_input.update(cx, |inp, cx| {
+            inp.set_value(defaults.concurrent_downloads.to_string(), window, cx);
+        });
+        self.widevine_device_input.update(cx, |inp, cx| {
+            inp.set_value(
+                opt_path_string(defaults.widevine_device.as_deref()),
+                window,
+                cx,
+            );
+        });
+        self.playready_device_input.update(cx, |inp, cx| {
+            inp.set_value(
+                opt_path_string(defaults.playready_device.as_deref()),
+                window,
+                cx,
+            );
+        });
+        self.default_cookies_input.update(cx, |inp, cx| {
+            inp.set_value(
+                opt_path_string(defaults.cookies_path.as_deref()),
+                window,
+                cx,
+            );
+        });
+        self.default_headers_input.update(cx, |inp, cx| {
+            inp.set_value(format_headers_lines(&defaults.headers), window, cx);
+        });
 
-    pub fn has_playready_device(&self) -> bool {
-        non_empty_path(self.playready_device.as_deref()).is_some()
+        let l = defaults.language;
+        window.push_notification(Notification::info(i18n::settings::reset_done(l)), cx);
+        cx.notify();
     }
 }
 
-/// Resolves `{OS default downloads dir}/vsd-downloads`.
-pub fn default_download_dir() -> PathBuf {
-    dirs::download_dir()
-        .or_else(|| dirs::home_dir().map(|h| h.join("Downloads")))
-        .unwrap_or_else(|| PathBuf::from("."))
-        .join("vsd-downloads")
-}
+impl Render for SettingsView {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let l = active_language(cx);
+        let is_default = cx.global::<SettingsGlobal>().0 == self.default_settings
+            && self.headers_error.is_none();
 
-pub fn data_dir_path() -> PathBuf {
-    dirs::data_local_dir()
-        .unwrap_or_else(|| PathBuf::from("."))
-        .join("vsd-desktop")
-}
+        let reset_btn = Button::new("settings-reset-defaults")
+            .outline()
+            .small()
+            .icon(Icon::new(LucideIcon::RotateCcw))
+            .label(i18n::settings::reset_defaults(l))
+            .disabled(is_default)
+            .on_click(cx.listener(|this, _, window, cx| {
+                this.reset_to_defaults(window, cx);
+            }))
+            .into_any_element();
 
-fn settings_file_path() -> PathBuf {
-    data_dir_path().join("settings.json")
-}
+        let content = v_flex()
+            .id("settings-view-scroll")
+            .size_full()
+            .flex_1()
+            .min_h_0()
+            .overflow_y_scrollbar()
+            .p_6()
+            .gap_5()
+            .child(page_header(
+                i18n::settings::page_title(l),
+                i18n::settings::page_subtitle(l),
+                Some(reset_btn),
+                cx,
+            ))
+            .child(self.render_general_group(cx))
+            .child(self.render_storage_group(cx))
+            .child(self.render_engine_group(cx))
+            .child(self.render_network_group(window, cx))
+            .child(self.render_drm_group(cx));
 
-pub fn load_settings() -> AppSettings {
-    let path = settings_file_path();
-    let Ok(bytes) = fs::read(path) else {
-        return AppSettings::default();
-    };
-    serde_json::from_slice::<AppSettings>(&bytes).unwrap_or_default()
-}
-
-pub fn save_settings(settings: &AppSettings) -> Result<(), String> {
-    atomic_write_json(&settings_file_path(), settings)
-}
-
-pub fn parse_headers_lines(input: &str) -> Result<Vec<(String, String)>, String> {
-    let mut headers = Vec::new();
-    for (ix, raw) in input.lines().enumerate() {
-        let line = raw.trim();
-        if line.is_empty() {
-            continue;
-        }
-        let Some((k, v)) = line.split_once(':') else {
-            return Err(format!(
-                "Line {}: expected 'Key: Value' format, found '{}'.",
-                ix + 1,
-                line
-            ));
-        };
-        let key = k.trim();
-        let val = v.trim();
-        if key.is_empty() {
-            return Err(format!("Line {}: empty header name.", ix + 1));
-        }
-        HeaderName::from_bytes(key.as_bytes())
-            .map_err(|e| format!("Line {}: invalid header name '{}': {e}", ix + 1, key))?;
-        HeaderValue::from_str(val)
-            .map_err(|e| format!("Line {}: invalid header value for '{}': {e}", ix + 1, key))?;
-        headers.push((key.to_owned(), val.to_owned()));
+        v_flex().size_full().flex_1().min_h_0().child(content)
     }
-    Ok(headers)
-}
-
-pub fn format_headers_lines(headers: &[(String, String)]) -> String {
-    headers
-        .iter()
-        .map(|(k, v)| format!("{k}: {v}"))
-        .collect::<Vec<_>>()
-        .join("\n")
-}
-
-pub fn merge_headers(
-    defaults: &[(String, String)],
-    overrides: &[(String, String)],
-) -> Vec<(String, String)> {
-    let mut merged = defaults.to_vec();
-    for (key, value) in overrides {
-        if let Some(existing) = merged.iter_mut().find(|(k, _)| k.eq_ignore_ascii_case(key)) {
-            *existing = (key.clone(), value.clone());
-        } else {
-            merged.push((key.clone(), value.clone()));
-        }
-    }
-    merged
-}
-
-fn parse_header_map(headers: &[(String, String)]) -> Result<HeaderMap, String> {
-    let mut map = HeaderMap::new();
-    for (k, v) in headers {
-        let name: HeaderName = k
-            .trim()
-            .parse()
-            .map_err(|e| format!("Invalid header name '{k}': {e}"))?;
-        let value: HeaderValue = v
-            .trim()
-            .parse()
-            .map_err(|e| format!("Invalid header value for '{k}': {e}"))?;
-        map.insert(name, value);
-    }
-    Ok(map)
-}
-
-/// Validate and trim an optional proxy URL string.
-pub fn validate_proxy_url(proxy: Option<&str>) -> Result<Option<String>, String> {
-    let Some(proxy_url) = non_empty_str(proxy) else {
-        return Ok(None);
-    };
-    Proxy::all(proxy_url)
-        .map(|_| Some(proxy_url.to_owned()))
-        .map_err(|e| format!("Invalid proxy URL in Settings: {e}"))
-}
-
-pub fn build_http_client(
-    headers: &[(String, String)],
-    cookies_netscape: Option<&str>,
-    cookies_file: Option<&Path>,
-    proxy: Option<&str>,
-) -> Result<Client, String> {
-    let header_map = parse_header_map(headers)?;
-    let mut builder = Client::builder()
-        .default_headers(header_map)
-        .cookie_store(true)
-        .timeout(Duration::from_secs(60));
-
-    let jar = Jar::default();
-    let mut has_cookies = false;
-
-    if let Some(path) = non_empty_path(cookies_file) {
-        let raw = fs::read(path)
-            .map_err(|e| format!("Failed to read cookies file '{}': {e}", path.display()))?;
-        add_cookies_to_jar(&jar, &raw)?;
-        has_cookies = true;
-    }
-
-    if let Some(netscape) = non_empty_str(cookies_netscape) {
-        add_cookies_to_jar(&jar, netscape.as_bytes())?;
-        has_cookies = true;
-    }
-
-    if has_cookies {
-        builder = builder.cookie_provider(Arc::new(jar));
-    }
-
-    if let Some(proxy_url) = validate_proxy_url(proxy)? {
-        let proxy =
-            Proxy::all(&proxy_url).map_err(|e| format!("Invalid proxy URL '{proxy_url}': {e}"))?;
-        builder = builder.proxy(proxy);
-    }
-
-    builder
-        .build()
-        .map_err(|e| format!("Failed to build HTTP client: {e}"))
-}
-
-fn add_cookies_to_jar(jar: &Jar, raw: &[u8]) -> Result<(), String> {
-    let cookies =
-        Cookies::parse(raw).map_err(|e| format!("Failed to parse Netscape cookies: {e}"))?;
-    for cookie in cookies.iter() {
-        if let Ok(url) = cookie.url().parse::<Url>() {
-            jar.add_cookie_str(&cookie.as_header(), &url);
-        }
-    }
-    Ok(())
 }

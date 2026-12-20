@@ -5,8 +5,9 @@ use std::{
     },
     time::Instant,
 };
+
 use vsd::{
-    Error as VsdError, PlaylistDownloader, Stream,
+    Error as VsdError, PlaylistDownloader,
     progress::{ProgressCallback, ProgressState},
     tokio::{self, sync::oneshot},
     tokio_util::sync::CancellationToken,
@@ -19,11 +20,10 @@ use super::{
     },
     scheduler::{spawn_scheduled_jobs, take_next_schedulable_jobs},
 };
-use crate::{
+use crate::core::{
+    http::build_http_client,
     muxer::{MuxPlan, clean_temp_dir, format_download_target, run_ffmpeg_mux},
-    settings::{
-        MAX_RETRIES, MAX_THREADS, MIN_RETRIES, MIN_THREADS, build_http_client, resolve_ffmpeg_path,
-    },
+    settings::{MAX_RETRIES, MAX_THREADS, MIN_RETRIES, MIN_THREADS, resolve_ffmpeg_path},
     util::non_empty_str,
 };
 
@@ -70,7 +70,6 @@ impl ProgressCallback for GuardedProgress {
 }
 
 struct ActiveFlagGuard(Arc<AtomicBool>);
-
 impl Drop for ActiveFlagGuard {
     fn drop(&mut self) {
         self.0.store(false, Ordering::Release);
@@ -95,11 +94,10 @@ impl Drop for ActiveJobGuard {
             return;
         };
         guard.active_tokens.remove(&self.id);
-        let cancelled = self.token.is_cancelled();
         if let Some(record) = guard.jobs.iter_mut().find(|r| r.snapshot.id == self.id)
             && record.snapshot.status.is_active()
         {
-            let (status, stream_status, err) = if cancelled {
+            let (status, stream_status, err) = if self.token.is_cancelled() {
                 (DownloadStatus::Paused, StreamDownloadStatus::Paused, None)
             } else {
                 (
@@ -115,31 +113,24 @@ impl Drop for ActiveJobGuard {
 }
 
 fn recompute_job_totals(job: &mut DownloadJobSnapshot, elapsed_secs: u64) {
-    let mut parts_done = 0usize;
-    let mut parts_total = 0usize;
-    let mut downloaded_bytes = 0usize;
-    let mut estimated_bytes = 0usize;
-    let mut active_speed = 0.0f64;
-    let mut active_eta = 0usize;
-
+    let (mut done, mut total, mut bytes, mut est, mut speed, mut eta) = (0, 0, 0, 0, 0.0f64, 0);
     for s in &job.streams {
-        parts_done += s.downloaded_parts;
-        parts_total += s.total_parts.max(s.downloaded_parts);
-        downloaded_bytes += s.downloaded_bytes;
-        estimated_bytes += s.estimated_bytes.max(s.downloaded_bytes);
+        done += s.downloaded_parts;
+        total += s.total_parts.max(s.downloaded_parts);
+        bytes += s.downloaded_bytes;
+        est += s.estimated_bytes.max(s.downloaded_bytes);
         if s.status == StreamDownloadStatus::Downloading {
-            active_speed = s.speed_bps;
-            active_eta = s.eta_seconds;
+            speed = s.speed_bps;
+            eta = s.eta_seconds;
         }
     }
-
-    job.downloaded_bytes = downloaded_bytes;
-    job.estimated_bytes = estimated_bytes;
-    job.speed_bps = active_speed;
-    job.eta_seconds = active_eta;
+    job.downloaded_bytes = bytes;
+    job.estimated_bytes = est;
+    job.speed_bps = speed;
+    job.eta_seconds = eta;
     job.elapsed_secs = elapsed_secs;
-    job.overall_percent = if parts_total > 0 {
-        ((parts_done as f32 / parts_total as f32) * 100.0).clamp(0.0, 100.0)
+    job.overall_percent = if total > 0 {
+        ((done as f32 / total as f32) * 100.0).clamp(0.0, 100.0)
     } else {
         0.0
     };
@@ -149,7 +140,7 @@ fn mark_stream_completed(
     store: &SharedStore,
     job_id: u64,
     stream_ix: usize,
-    elapsed_secs: u64,
+    elapsed: u64,
     recompute: bool,
 ) {
     let mut guard = store.lock().unwrap();
@@ -165,85 +156,44 @@ fn mark_stream_completed(
             s.eta_seconds = 0;
         }
         if recompute {
-            recompute_job_totals(job, elapsed_secs);
+            recompute_job_totals(job, elapsed);
         }
     }
     guard.emit(true);
 }
 
-pub(super) async fn run_download_job(scheduled: SchedulableJob, store: SharedStore) {
-    let id = scheduled.id;
-    let token = scheduled.token;
-    let req = scheduled.request;
-    let temp_dir = scheduled.temp_dir;
-    let mux_plan = scheduled.mux_plan;
-    let base_elapsed = scheduled.elapsed_secs;
-    let job_started = Instant::now();
-
-    let mut job_guard = ActiveJobGuard {
-        id,
-        fallback_title: scheduled.title,
-        token: token.clone(),
-        store: store.clone(),
-        _done_tx: scheduled.done_tx,
-        completed: false,
-    };
-
-    let mut finish_with_error = |err_msg: String, cancelled: bool| {
-        job_guard.completed = true;
-        let batch = {
-            let mut guard = store.lock().unwrap();
-            guard.active_tokens.remove(&id);
-            if let Some(record) = guard.jobs.iter_mut().find(|r| r.snapshot.id == id) {
-                let (status, stream_status, err) = if cancelled {
-                    (DownloadStatus::Paused, StreamDownloadStatus::Paused, None)
-                } else {
-                    (
-                        DownloadStatus::Failed,
-                        StreamDownloadStatus::Failed,
-                        Some(err_msg),
-                    )
-                };
-                settle_job(
-                    &mut record.snapshot,
-                    status,
-                    stream_status,
-                    err,
-                    Some(base_elapsed + job_started.elapsed().as_secs()),
-                );
-            }
-            let batch = take_next_schedulable_jobs(&mut guard);
-            guard.emit(true);
-            batch
-        };
-        spawn_scheduled_jobs(&tokio::runtime::Handle::current(), &store, batch);
-    };
-
+/// Execute a job, returning `Err(None)` on cancellation/pause or `Err(Some(msg))` on failure.
+async fn execute_job(
+    scheduled: &SchedulableJob,
+    store: &SharedStore,
+    started_at: Instant,
+) -> Result<std::path::PathBuf, Option<String>> {
+    let (id, token, req, temp_dir, mux_plan, base_elapsed) = (
+        scheduled.id,
+        &scheduled.token,
+        &scheduled.request,
+        &scheduled.temp_dir,
+        &scheduled.mux_plan,
+        scheduled.elapsed_secs,
+    );
     if token.is_cancelled() {
-        finish_with_error("Download paused.".to_owned(), true);
-        return;
+        return Err(None);
     }
 
-    let client = match build_http_client(
+    let client = build_http_client(
         &req.headers,
         req.cookies_netscape.as_deref(),
         req.cookies_file.as_deref(),
         req.proxy.as_deref(),
-    ) {
-        Ok(c) => c,
-        Err(e) => {
-            finish_with_error(e, token.is_cancelled());
-            return;
-        }
-    };
+    )
+    .map_err(|e| (!token.is_cancelled()).then_some(e))?;
 
     let mut dl = PlaylistDownloader::new(&client)
         .decrypt(req.decrypt)
-        .directory(&temp_dir)
-        .keys(req.keys)
+        .directory(temp_dir)
+        .keys(req.keys.clone())
         .retries(req.retries.clamp(MIN_RETRIES, MAX_RETRIES))
         .threads(req.threads.clamp(MIN_THREADS, MAX_THREADS));
-
     if let Some(query) = non_empty_str(req.query.as_deref()) {
         dl = dl.query(query);
     }
@@ -252,9 +202,7 @@ pub(super) async fn run_download_job(scheduled: SchedulableJob, store: SharedSto
     {
         let mut guard = store.lock().unwrap();
         if token.is_cancelled() {
-            drop(guard);
-            finish_with_error("Download paused.".to_owned(), true);
-            return;
+            return Err(None);
         }
         if let Some(record) = guard.jobs.iter_mut().find(|r| r.snapshot.id == id) {
             record.snapshot.status = DownloadStatus::Downloading;
@@ -262,15 +210,12 @@ pub(super) async fn run_download_job(scheduled: SchedulableJob, store: SharedSto
         guard.emit(true);
     }
 
-    let mut downloaded_streams: Vec<Stream> = Vec::with_capacity(req.selected_streams.len());
-
+    let mut downloaded = Vec::with_capacity(req.selected_streams.len());
     for (ix, stream) in req.selected_streams.iter().enumerate() {
         {
             let mut guard = store.lock().unwrap();
             if token.is_cancelled() {
-                drop(guard);
-                finish_with_error("Download paused.".to_owned(), true);
-                return;
+                return Err(None);
             }
             if let Some(record) = guard.jobs.iter_mut().find(|r| r.snapshot.id == id)
                 && let Some(s) = record.snapshot.streams.get_mut(ix)
@@ -280,122 +225,144 @@ pub(super) async fn run_download_job(scheduled: SchedulableJob, store: SharedSto
             guard.emit(true);
         }
 
-        let active_flag = Arc::new(AtomicBool::new(true));
-        let _active_guard = ActiveFlagGuard(active_flag.clone());
-        let progress_cb = Arc::new(GuardedProgress {
+        let active = Arc::new(AtomicBool::new(true));
+        let _active_guard = ActiveFlagGuard(active.clone());
+        let cb = Arc::new(GuardedProgress {
             job_id: id,
             stream_ix: ix,
-            active: active_flag,
+            active,
             token: token.clone(),
             store: store.clone(),
-            started_at: job_started,
+            started_at,
             base_elapsed,
         });
 
-        match stream.download(&config, progress_cb, &token).await {
+        match stream.download(&config, cb, token).await {
             Ok(info) => {
-                downloaded_streams.push(info);
+                downloaded.push(info);
                 mark_stream_completed(
-                    &store,
+                    store,
                     id,
                     ix,
-                    base_elapsed + job_started.elapsed().as_secs(),
+                    base_elapsed + started_at.elapsed().as_secs(),
                     true,
                 );
             }
-            Err(VsdError::DownloadInterrupted) => {
-                finish_with_error("Download paused.".to_owned(), true);
-                return;
-            }
-            Err(VsdError::MissingSegments) => {
-                if token.is_cancelled() {
-                    finish_with_error("Download paused.".to_owned(), true);
-                    return;
-                }
+            Err(VsdError::DownloadInterrupted) => return Err(None),
+            Err(VsdError::MissingSegments) if !token.is_cancelled() => {
                 mark_stream_completed(
-                    &store,
+                    store,
                     id,
                     ix,
-                    base_elapsed + job_started.elapsed().as_secs(),
+                    base_elapsed + started_at.elapsed().as_secs(),
                     false,
                 );
             }
-            Err(err) => {
-                if token.is_cancelled() {
-                    finish_with_error("Download paused.".to_owned(), true);
-                } else {
-                    finish_with_error(err.to_string(), false);
-                }
-                return;
-            }
+            Err(_) if token.is_cancelled() => return Err(None),
+            Err(err) => return Err(Some(err.to_string())),
         }
     }
 
     if token.is_cancelled() {
-        finish_with_error("Download paused.".to_owned(), true);
-        return;
+        return Err(None);
     }
 
-    let final_output = match &mux_plan {
-        MuxPlan::Mux { output_path, .. } => {
-            let Some(ffmpeg_bin) = resolve_ffmpeg_path(req.ffmpeg_path.as_deref()) else {
-                finish_with_error(
-                    "ffmpeg could not be located. Install ffmpeg or configure its path in Settings."
-                        .to_owned(),
-                    false,
-                );
-                return;
-            };
+    let MuxPlan::Mux { output_path, .. } = mux_plan else {
+        return Ok(temp_dir.clone());
+    };
+    let ffmpeg_bin = resolve_ffmpeg_path(req.ffmpeg_path.as_deref()).ok_or_else(|| {
+        Some(
+            "ffmpeg could not be located. Install ffmpeg or configure its path in Settings."
+                .to_owned(),
+        )
+    })?;
 
-            {
-                let mut guard = store.lock().unwrap();
-                if token.is_cancelled() {
-                    drop(guard);
-                    finish_with_error("Download paused.".to_owned(), true);
-                    return;
-                }
-                if let Some(record) = guard.jobs.iter_mut().find(|r| r.snapshot.id == id) {
-                    record.snapshot.status = DownloadStatus::Muxing;
-                    record.snapshot.speed_bps = 0.0;
-                    record.snapshot.eta_seconds = 0;
-                }
-                guard.emit(true);
-            }
-
-            if let Err(err) = run_ffmpeg_mux(&ffmpeg_bin, &downloaded_streams, output_path).await {
-                finish_with_error(err, false);
-                return;
-            }
-
-            if let Err(err) = clean_temp_dir(&downloaded_streams, &temp_dir).await {
-                finish_with_error(err, false);
-                return;
-            }
-
-            output_path.clone()
+    {
+        let mut guard = store.lock().unwrap();
+        if token.is_cancelled() {
+            return Err(None);
         }
-        MuxPlan::NoMux => temp_dir.clone(),
+        if let Some(record) = guard.jobs.iter_mut().find(|r| r.snapshot.id == id) {
+            record.snapshot.status = DownloadStatus::Muxing;
+            record.snapshot.speed_bps = 0.0;
+            record.snapshot.eta_seconds = 0;
+        }
+        guard.emit(true);
+    }
+
+    run_ffmpeg_mux(&ffmpeg_bin, &downloaded, output_path)
+        .await
+        .map_err(Some)?;
+    clean_temp_dir(&downloaded, temp_dir).await.map_err(Some)?;
+    Ok(output_path.clone())
+}
+
+pub(super) async fn run_download_job(
+    scheduled: SchedulableJob,
+    done_tx: oneshot::Sender<()>,
+    store: SharedStore,
+) {
+    let started_at = Instant::now();
+    let mut job_guard = ActiveJobGuard {
+        id: scheduled.id,
+        fallback_title: scheduled.title.clone(),
+        token: scheduled.token.clone(),
+        store: store.clone(),
+        _done_tx: done_tx,
+        completed: false,
     };
 
-    let target = format_download_target(&mux_plan, &temp_dir);
+    let result = execute_job(&scheduled, &store, started_at).await;
+    let elapsed = scheduled.elapsed_secs + started_at.elapsed().as_secs();
     job_guard.completed = true;
-    let (batch, events_tx) = {
+
+    let (batch, completed_event) = {
         let mut guard = store.lock().unwrap();
-        guard.active_tokens.remove(&id);
-        if let Some(record) = guard.jobs.iter_mut().find(|r| r.snapshot.id == id) {
-            let job = &mut record.snapshot;
-            job.status = DownloadStatus::Completed;
-            job.overall_percent = 100.0;
-            job.speed_bps = 0.0;
-            job.eta_seconds = 0;
-            job.elapsed_secs = base_elapsed + job_started.elapsed().as_secs();
-            job.output_path = Some(final_output);
-            job.error = None;
+        guard.active_tokens.remove(&scheduled.id);
+        let mut completed_event = None;
+        if let Some(record) = guard
+            .jobs
+            .iter_mut()
+            .find(|r| r.snapshot.id == scheduled.id)
+        {
+            match result {
+                Ok(final_output) => {
+                    let job = &mut record.snapshot;
+                    job.status = DownloadStatus::Completed;
+                    job.overall_percent = 100.0;
+                    job.speed_bps = 0.0;
+                    job.eta_seconds = 0;
+                    job.elapsed_secs = elapsed;
+                    job.output_path = Some(final_output);
+                    job.error = None;
+                    completed_event = Some((
+                        guard.events_tx.clone(),
+                        format_download_target(&scheduled.mux_plan, &scheduled.temp_dir),
+                    ));
+                }
+                Err(None) => settle_job(
+                    &mut record.snapshot,
+                    DownloadStatus::Paused,
+                    StreamDownloadStatus::Paused,
+                    None,
+                    Some(elapsed),
+                ),
+                Err(Some(msg)) => settle_job(
+                    &mut record.snapshot,
+                    DownloadStatus::Failed,
+                    StreamDownloadStatus::Failed,
+                    Some(msg),
+                    Some(elapsed),
+                ),
+            }
         }
         let batch = take_next_schedulable_jobs(&mut guard);
         guard.emit(true);
-        (batch, guard.events_tx.clone())
+        (batch, completed_event)
     };
+
     spawn_scheduled_jobs(&tokio::runtime::Handle::current(), &store, batch);
-    let _ = events_tx.send(DownloadManagerEvent::JobCompleted { target });
+    if let Some((tx, target)) = completed_event {
+        let _ = tx.send(DownloadManagerEvent::JobCompleted { target });
+    }
 }

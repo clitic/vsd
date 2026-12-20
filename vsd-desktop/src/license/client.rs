@@ -1,9 +1,10 @@
-use base64::Engine;
 use std::{
     collections::HashSet,
     fs::File,
     path::{Path, PathBuf},
 };
+
+use base64::Engine;
 use vsd::{
     PlaylistDownloader,
     reqwest::{Client, Url, header::CONTENT_TYPE},
@@ -11,11 +12,14 @@ use vsd::{
     vsd_mp4::pssh::{PsshBox, SystemId},
 };
 
-use crate::{
+use crate::core::{
     drm::DrmSystem,
-    settings::build_http_client,
+    http::build_http_client,
     util::{non_empty_path, non_empty_str},
 };
+
+const PLAYREADY_SYSTEM_ID_HEX: &str = "9a04f07998404286ab92e65be0885f95";
+const WIDEVINE_SYSTEM_ID_HEX: &str = "edef8ba979d64acea3c827dcd51d21ed";
 
 #[derive(Clone, Debug)]
 pub(super) struct LicenseRequest {
@@ -58,8 +62,8 @@ fn detect_pssh_system_id(bytes: &[u8]) -> Result<SystemId, String> {
     }
     let system_id = hex::encode(&bytes[12..28]);
     match system_id.as_str() {
-        "9a04f07998404286ab92e65be0885f95" => Ok(SystemId::PlayReady),
-        "edef8ba979d64acea3c827dcd51d21ed" => Ok(SystemId::WideVine),
+        PLAYREADY_SYSTEM_ID_HEX => Ok(SystemId::PlayReady),
+        WIDEVINE_SYSTEM_ID_HEX => Ok(SystemId::WideVine),
         _ => Err(format!("System ID '{system_id}' is not supported.")),
     }
 }
@@ -155,18 +159,11 @@ async fn post_license_request(
     Ok(response)
 }
 
-pub(super) async fn request_license_keys(req: LicenseRequest) -> Result<LicenseResponse, String> {
-    let client = build_http_client(
-        &req.headers,
-        None,
-        req.cookies_file.as_deref(),
-        req.proxy.as_deref(),
-    )?;
-
+async fn collect_pssh_boxes(client: &Client, input: &str) -> Result<Vec<Vec<u8>>, String> {
     let mut pssh_data: Vec<Vec<u8>> = Vec::new();
     let mut seen_raw: HashSet<Vec<u8>> = HashSet::new();
 
-    match classify_license_input(&req.input)? {
+    match classify_license_input(input)? {
         LicenseInputKind::FilePath(path) => {
             let bytes = fs::read(path)
                 .await
@@ -180,7 +177,7 @@ pub(super) async fn request_license_keys(req: LicenseRequest) -> Result<LicenseR
             }
         }
         LicenseInputKind::Url(url) => {
-            let dl = PlaylistDownloader::new(&client);
+            let dl = PlaylistDownloader::new(client);
             let mp = dl
                 .parse(url.as_str(), false)
                 .await
@@ -208,6 +205,128 @@ pub(super) async fn request_license_keys(req: LicenseRequest) -> Result<LicenseR
     if pssh_data.is_empty() {
         return Err("No PSSH boxes found in the provided input.".to_owned());
     }
+    Ok(pssh_data)
+}
+
+async fn load_playready_cdm(
+    device: Option<&Path>,
+    url: Option<&str>,
+) -> Result<(playready::Cdm, Url), String> {
+    let (device_path, license_url) = resolve_drm_credentials("PlayReady", ".prd", device, url)?;
+    let path_buf = device_path.to_path_buf();
+    let loaded = task::spawn_blocking(move || {
+        playready::Device::from_prd(&path_buf)
+            .map_err(|e| format!("Failed to load PlayReady device (.prd): {e}"))
+    })
+    .await
+    .map_err(|e| format!("PlayReady device loader task failed: {e}"))??;
+    Ok((playready::Cdm::from_device(loaded), license_url))
+}
+
+async fn fetch_playready_keys(
+    client: &Client,
+    cdm: &playready::Cdm,
+    license_url: &Url,
+    pssh_bytes: &[u8],
+) -> Result<Vec<LicenseKeyResult>, String> {
+    let pssh = playready::Pssh::from_bytes(pssh_bytes)
+        .map_err(|e| format!("Failed to parse PlayReady PSSH: {e}"))?;
+    let wrm = pssh
+        .wrm_headers()
+        .first()
+        .cloned()
+        .ok_or_else(|| "PlayReady PSSH contains no WRM headers.".to_owned())?;
+    let challenge = cdm
+        .get_license_challenge(wrm, None)
+        .map_err(|e| format!("Failed to create PlayReady challenge: {e}"))?;
+
+    let response = post_license_request(
+        client,
+        "PlayReady",
+        license_url,
+        Some("text/xml; charset=utf-8"),
+        challenge.into_bytes(),
+    )
+    .await?;
+    let data = response
+        .text()
+        .await
+        .map_err(|e| format!("Failed to read PlayReady response: {e}"))?;
+    let keys = cdm
+        .get_keys_from_challenge_response(&data)
+        .map_err(|e| format!("Failed to decrypt PlayReady license keys: {e}"))?;
+
+    Ok(keys
+        .into_iter()
+        .map(|(kid, key)| LicenseKeyResult {
+            system: DrmSystem::PlayReady,
+            kid: kid.to_string(),
+            key: key.to_string(),
+        })
+        .collect())
+}
+
+async fn load_widevine_cdm(
+    device: Option<&Path>,
+    url: Option<&str>,
+) -> Result<(widevine::Cdm, Url), String> {
+    let (device_path, license_url) = resolve_drm_credentials("Widevine", ".wvd", device, url)?;
+    let path_buf = device_path.to_path_buf();
+    let loaded = task::spawn_blocking(move || {
+        let file = File::open(&path_buf)
+            .map_err(|e| format!("Failed to open Widevine device (.wvd): {e}"))?;
+        widevine::Device::read_wvd(file)
+            .map_err(|e| format!("Failed to load Widevine device (.wvd): {e}"))
+    })
+    .await
+    .map_err(|e| format!("Widevine device loader task failed: {e}"))??;
+    Ok((widevine::Cdm::new(loaded), license_url))
+}
+
+async fn fetch_widevine_keys(
+    client: &Client,
+    cdm: &widevine::Cdm,
+    license_url: &Url,
+    pssh_bytes: &[u8],
+) -> Result<Vec<LicenseKeyResult>, String> {
+    let pssh = widevine::Pssh::from_bytes(pssh_bytes)
+        .map_err(|e| format!("Failed to parse Widevine PSSH: {e}"))?;
+    let session = cdm
+        .open()
+        .get_license_request(pssh, widevine::LicenseType::STREAMING)
+        .map_err(|e| format!("Failed to create Widevine challenge: {e}"))?;
+    let challenge = session
+        .challenge()
+        .map_err(|e| format!("Failed to serialize Widevine challenge: {e}"))?;
+
+    let response = post_license_request(client, "Widevine", license_url, None, challenge).await?;
+    let data = response
+        .bytes()
+        .await
+        .map_err(|e| format!("Failed to read Widevine response: {e}"))?;
+    let keys = session
+        .get_keys(&data)
+        .map_err(|e| format!("Failed to decrypt Widevine license keys: {e}"))?;
+
+    Ok(keys
+        .of_type(widevine::KeyType::CONTENT)
+        .map(|key| LicenseKeyResult {
+            system: DrmSystem::Widevine,
+            kid: hex::encode(key.kid),
+            key: hex::encode(&key.key),
+        })
+        .collect())
+}
+
+pub(super) async fn request_license_keys(req: LicenseRequest) -> Result<LicenseResponse, String> {
+    let client = build_http_client(
+        &req.headers,
+        None,
+        req.cookies_file.as_deref(),
+        req.proxy.as_deref(),
+    )?;
+
+    let pssh_data = collect_pssh_boxes(&client, &req.input).await?;
 
     let mut out_pssh = Vec::new();
     let mut out_keys = Vec::new();
@@ -235,57 +354,16 @@ pub(super) async fn request_license_keys(req: LicenseRequest) -> Result<LicenseR
                 let (cdm, license_url) = match &pr_state {
                     Some(cached) => cached,
                     None => {
-                        let (device_path, license_url) = resolve_drm_credentials(
-                            "PlayReady",
-                            ".prd",
+                        let loaded = load_playready_cdm(
                             req.playready_device.as_deref(),
                             req.playready_url.as_deref(),
-                        )?;
-                        let path_buf = device_path.to_path_buf();
-                        let device = task::spawn_blocking(move || {
-                            playready::Device::from_prd(&path_buf)
-                                .map_err(|e| format!("Failed to load PlayReady device (.prd): {e}"))
-                        })
-                        .await
-                        .map_err(|e| format!("PlayReady device loader task failed: {e}"))??;
-                        pr_state.insert((playready::Cdm::from_device(device), license_url))
+                        )
+                        .await?;
+                        pr_state.insert(loaded)
                     }
                 };
-
-                let pssh = playready::Pssh::from_bytes(&pssh_bytes)
-                    .map_err(|e| format!("Failed to parse PlayReady PSSH: {e}"))?;
-                let wrm = pssh
-                    .wrm_headers()
-                    .first()
-                    .cloned()
-                    .ok_or_else(|| "PlayReady PSSH contains no WRM headers.".to_owned())?;
-                let challenge = cdm
-                    .get_license_challenge(wrm, None)
-                    .map_err(|e| format!("Failed to create PlayReady challenge: {e}"))?;
-
-                let response = post_license_request(
-                    &client,
-                    "PlayReady",
-                    license_url,
-                    Some("text/xml; charset=utf-8"),
-                    challenge.into_bytes(),
-                )
-                .await?;
-                let data = response
-                    .text()
-                    .await
-                    .map_err(|e| format!("Failed to read PlayReady response: {e}"))?;
-                let keys = cdm
-                    .get_keys_from_challenge_response(&data)
-                    .map_err(|e| format!("Failed to decrypt PlayReady license keys: {e}"))?;
-
-                for (kid, key) in keys {
-                    out_keys.push(LicenseKeyResult {
-                        system: DrmSystem::PlayReady,
-                        kid: kid.to_string(),
-                        key: key.to_string(),
-                    });
-                }
+                out_keys
+                    .extend(fetch_playready_keys(&client, cdm, license_url, &pssh_bytes).await?);
             }
             SystemId::WideVine => {
                 out_pssh.push((DrmSystem::Widevine, b64));
@@ -295,53 +373,15 @@ pub(super) async fn request_license_keys(req: LicenseRequest) -> Result<LicenseR
                 let (cdm, license_url) = match &wv_state {
                     Some(cached) => cached,
                     None => {
-                        let (device_path, license_url) = resolve_drm_credentials(
-                            "Widevine",
-                            ".wvd",
+                        let loaded = load_widevine_cdm(
                             req.widevine_device.as_deref(),
                             req.widevine_url.as_deref(),
-                        )?;
-                        let path_buf = device_path.to_path_buf();
-                        let device = task::spawn_blocking(move || {
-                            let file = File::open(&path_buf).map_err(|e| {
-                                format!("Failed to open Widevine device (.wvd): {e}")
-                            })?;
-                            widevine::Device::read_wvd(file)
-                                .map_err(|e| format!("Failed to load Widevine device (.wvd): {e}"))
-                        })
-                        .await
-                        .map_err(|e| format!("Widevine device loader task failed: {e}"))??;
-                        wv_state.insert((widevine::Cdm::new(device), license_url))
+                        )
+                        .await?;
+                        wv_state.insert(loaded)
                     }
                 };
-
-                let pssh = widevine::Pssh::from_bytes(&pssh_bytes)
-                    .map_err(|e| format!("Failed to parse Widevine PSSH: {e}"))?;
-                let session = cdm
-                    .open()
-                    .get_license_request(pssh, widevine::LicenseType::STREAMING)
-                    .map_err(|e| format!("Failed to create Widevine challenge: {e}"))?;
-                let challenge = session
-                    .challenge()
-                    .map_err(|e| format!("Failed to serialize Widevine challenge: {e}"))?;
-
-                let response =
-                    post_license_request(&client, "Widevine", license_url, None, challenge).await?;
-                let data = response
-                    .bytes()
-                    .await
-                    .map_err(|e| format!("Failed to read Widevine response: {e}"))?;
-                let keys = session
-                    .get_keys(&data)
-                    .map_err(|e| format!("Failed to decrypt Widevine license keys: {e}"))?;
-
-                for key in keys.of_type(widevine::KeyType::CONTENT) {
-                    out_keys.push(LicenseKeyResult {
-                        system: DrmSystem::Widevine,
-                        kid: hex::encode(key.kid),
-                        key: hex::encode(&key.key),
-                    });
-                }
+                out_keys.extend(fetch_widevine_keys(&client, cdm, license_url, &pssh_bytes).await?);
             }
             _ => {}
         }

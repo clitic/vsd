@@ -1,17 +1,18 @@
-use serde::{Deserialize, Serialize};
 use std::{
     collections::HashSet,
     ffi::OsString,
     path::{Path, PathBuf},
     process::Stdio,
 };
+
+use serde::{Deserialize, Serialize};
 use vsd::{
     Stream,
     playlist::{MediaPlaylist, MediaType},
     tokio::{fs, process::Command},
 };
 
-use crate::util::STREAM_TYPE_ORDER;
+use super::stream::STREAM_TYPE_ORDER;
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub enum MuxPlan {
@@ -304,37 +305,37 @@ fn build_ffmpeg_args(streams: &[Stream], output: &Path) -> Result<Vec<String>, S
             args.extend_from_slice(&["-map".to_owned(), i.to_string()]);
         }
 
-        let mut aud_idx = 0u8;
-        let mut sub_idx = 0u8;
+        let mut aud_ix = 0u8;
+        let mut sub_ix = 0u8;
 
         for stream in &ordered {
             match stream.media_type {
                 MediaType::Audio => {
                     if let Some(language) = &stream.language {
                         args.extend_from_slice(&[
-                            format!("-metadata:s:a:{aud_idx}"),
+                            format!("-metadata:s:a:{aud_ix}"),
                             format!("language={language}"),
                         ]);
                     }
-                    aud_idx += 1;
+                    aud_ix += 1;
                 }
                 MediaType::Subtitles => {
                     if let Some(language) = &stream.language {
                         args.extend_from_slice(&[
-                            format!("-metadata:s:s:{sub_idx}"),
+                            format!("-metadata:s:s:{sub_ix}"),
                             format!("language={language}"),
                         ]);
                     }
-                    sub_idx += 1;
+                    sub_ix += 1;
                 }
                 _ => {}
             }
         }
 
-        if aud_idx > 0 {
+        if aud_ix > 0 {
             args.extend_from_slice(&["-disposition:a:0".to_owned(), "default".to_owned()]);
         }
-        if sub_idx > 0 {
+        if sub_ix > 0 {
             args.extend_from_slice(&["-disposition:s:0".to_owned(), "default".to_owned()]);
         }
     }

@@ -4,15 +4,6 @@ use std::{
 };
 
 use serde::Serialize;
-use vsd::playlist::MediaType;
-
-/// Canonical ordering of stream media types across UI tables and ffmpeg muxing.
-pub const STREAM_TYPE_ORDER: [MediaType; 4] = [
-    MediaType::Video,
-    MediaType::Audio,
-    MediaType::Subtitles,
-    MediaType::Undefined,
-];
 
 /// Return the trimmed string slice when it is present and non-empty.
 pub fn non_empty_str(value: Option<&str>) -> Option<&str> {

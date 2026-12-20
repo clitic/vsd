@@ -1,17 +1,21 @@
-use serde::{Deserialize, Serialize};
 use std::{
     collections::HashMap,
     fs,
     path::PathBuf,
     sync::{Arc, Mutex},
 };
+
+use serde::{Deserialize, Serialize};
 use vsd::{
     playlist::{MediaPlaylist, MediaType},
     tokio::sync::{mpsc, oneshot},
     tokio_util::sync::CancellationToken,
 };
 
-use crate::{muxer::MuxPlan, settings::data_dir_path, util::atomic_write_json};
+use crate::{
+    core::{muxer::MuxPlan, settings::data_dir_path, util::atomic_write_json},
+    i18n::{self, Language},
+};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub enum DownloadStatus {
@@ -25,6 +29,18 @@ pub enum DownloadStatus {
 }
 
 impl DownloadStatus {
+    pub fn label(self, l: Language) -> &'static str {
+        match self {
+            Self::Queued => i18n::downloads::status_queued(l),
+            Self::Downloading => i18n::downloads::status_downloading(l),
+            Self::Pausing => i18n::downloads::status_pausing(l),
+            Self::Paused => i18n::downloads::status_paused(l),
+            Self::Muxing => i18n::downloads::status_muxing(l),
+            Self::Completed => i18n::downloads::status_completed(l),
+            Self::Failed => i18n::downloads::status_failed(l),
+        }
+    }
+
     pub fn is_active(self) -> bool {
         matches!(
             self,
@@ -183,7 +199,6 @@ pub(super) struct SchedulableJob {
     pub elapsed_secs: u64,
     pub request: DownloadJobRequest,
     pub token: CancellationToken,
-    pub done_tx: oneshot::Sender<()>,
 }
 
 pub(super) type SharedStore = Arc<Mutex<StoreInner>>;

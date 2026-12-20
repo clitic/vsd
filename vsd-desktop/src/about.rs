@@ -10,8 +10,9 @@ use gpui_kit::{
 };
 
 use crate::{
-    i18n::{self, lang},
-    widgets::{grouped_card, page_header},
+    core::settings::active_language,
+    i18n,
+    ui::widgets::{grouped_card, page_header},
 };
 
 pub struct AboutView;
@@ -88,7 +89,7 @@ impl AboutView {
 
 impl Render for AboutView {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let l = lang(cx);
+        let l = active_language(cx);
         let overview_header = v_flex()
             .w_full()
             .min_w_0()
@@ -109,7 +110,7 @@ impl Render for AboutView {
                             .text_base()
                             .font_semibold()
                             .text_color(cx.theme().foreground)
-                            .child(i18n::app_title(l)),
+                            .child(i18n::common::app_title(l)),
                     )
                     .child(Tag::secondary().small().child(format!("v{}", vsd::VERSION))),
             )
@@ -117,7 +118,7 @@ impl Render for AboutView {
                 div()
                     .text_sm()
                     .text_color(cx.theme().muted_foreground)
-                    .child(i18n::about_description(l)),
+                    .child(i18n::about::description(l)),
             )
             .into_any_element();
 
@@ -177,43 +178,47 @@ impl Render for AboutView {
             ))
             .into_any_element();
 
-        let about_card = grouped_card(
-            None,
-            vec![
-                overview_header,
-                Self::info_row(LucideIcon::User, i18n::about_author(l), author_value, cx),
-                Self::info_row(LucideIcon::Scale, i18n::about_license(l), license_value, cx),
-                Self::link_row(
+        let mut rows = vec![
+            overview_header,
+            Self::info_row(LucideIcon::User, i18n::about::author(l), author_value, cx),
+            Self::info_row(
+                LucideIcon::Scale,
+                i18n::about::license(l),
+                license_value,
+                cx,
+            ),
+        ];
+        rows.extend(
+            [
+                (
                     "about-link-docs",
                     LucideIcon::BookOpen,
-                    i18n::about_docs(l),
+                    i18n::about::docs(l),
                     "https://clitic.github.io/vsd",
-                    cx,
                 ),
-                Self::link_row(
+                (
                     "about-link-releases",
                     LucideIcon::Tag,
-                    i18n::about_releases(l),
+                    i18n::about::releases(l),
                     "https://github.com/clitic/vsd/releases",
-                    cx,
                 ),
-                Self::link_row(
+                (
                     "about-link-repo",
                     LucideIcon::Github,
-                    i18n::about_repo(l),
+                    i18n::about::repo(l),
                     "https://github.com/clitic/vsd",
-                    cx,
                 ),
-                Self::link_row(
+                (
                     "about-link-issues",
                     LucideIcon::CircleAlert,
-                    i18n::about_issues(l),
+                    i18n::about::issues(l),
                     "https://github.com/clitic/vsd/issues",
-                    cx,
                 ),
-            ],
-            cx,
+            ]
+            .into_iter()
+            .map(|(id, icon, label, url)| Self::link_row(id, icon, label, url, cx)),
         );
+        let about_card = grouped_card(None, rows, cx);
 
         let content = v_flex()
             .id("about-view-scroll")
@@ -224,8 +229,8 @@ impl Render for AboutView {
             .p_6()
             .gap_5()
             .child(page_header(
-                i18n::about_title(l),
-                i18n::about_subtitle(l),
+                i18n::about::title(l),
+                i18n::about::subtitle(l),
                 None,
                 cx,
             ))

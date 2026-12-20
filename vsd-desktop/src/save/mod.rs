@@ -5,8 +5,6 @@ mod playlist;
 mod source;
 mod streams;
 
-pub use playlist::format_stream_label;
-
 use std::{
     collections::{BTreeSet, HashMap},
     path::PathBuf,
@@ -23,33 +21,39 @@ use gpui_kit::{
     },
     prelude::FluentBuilder as _,
 };
-use vsd::playlist::MediaPlaylist;
+use vsd::{playlist::MediaPlaylist, tokio::runtime::Runtime};
 
-use self::playlist::{LoadedPlaylist, StreamSummary};
+use self::{
+    output::OutputState,
+    playlist::{LoadedPlaylist, StreamSummary},
+};
 use crate::{
-    app::{DownloadQueuedEvent, SaveToLicenseEvent},
-    downloads::DownloadManager,
-    drm::{EncryptionSummary, parse_keys_str, summarize_selected_encryption},
-    i18n::{self, Language, lang},
-    muxer::{
-        MuxPlan, compute_selection_hash, default_container_ext, evaluate_mux_plan,
-        format_download_target, validate_custom_output_filename,
+    core::{
+        drm::{DrmSystem, EncryptionSummary, parse_keys_str, summarize_selected_encryption},
+        http::{format_headers_lines, merge_headers, parse_headers_lines},
+        settings::{SettingsGlobal, active_language},
+        util::{non_empty_string, opt_path_string},
     },
-    settings::{SettingsGlobal, format_headers_lines, merge_headers, parse_headers_lines},
-    util::{non_empty_string, opt_path_string},
-    widgets::page_header,
+    downloads::DownloadManager,
+    i18n::{self, Language},
+    ui::widgets::page_header,
 };
 
-#[derive(Default)]
-struct OutputState {
-    mux_possible: bool,
-    mux_plan: Option<MuxPlan>,
-    ext_error: Option<String>,
-    decrypt_conflict: Option<String>,
-    encrypted_conflict: Option<String>,
+/// Event emitted when `SaveView` queues a new download and wants to switch to
+/// the Downloads view.
+#[derive(Debug, Clone, Copy)]
+pub struct DownloadQueuedEvent;
+
+/// Event emitted when `SaveView` requests license keys for a specific PSSH box
+/// in `LicenseView`.
+#[derive(Debug, Clone)]
+pub struct SaveToLicenseEvent {
+    pub pssh_base64: String,
+    pub system: DrmSystem,
 }
 
 pub struct SaveView {
+    runtime: Arc<Runtime>,
     download_manager: Arc<DownloadManager>,
 
     // Primary source & action inputs
@@ -100,6 +104,7 @@ impl EventEmitter<SaveToLicenseEvent> for SaveView {}
 
 impl SaveView {
     pub fn new(
+        runtime: Arc<Runtime>,
         download_manager: Arc<DownloadManager>,
         window: &mut Window,
         cx: &mut Context<Self>,
@@ -114,31 +119,31 @@ impl SaveView {
         let l = settings.language;
 
         let url_input =
-            cx.new(|cx| InputState::new(window, cx).placeholder(i18n::save_url_placeholder(l)));
+            cx.new(|cx| InputState::new(window, cx).placeholder(i18n::save::url_placeholder(l)));
         let base_url_input = cx
-            .new(|cx| InputState::new(window, cx).placeholder(i18n::save_base_url_placeholder(l)));
+            .new(|cx| InputState::new(window, cx).placeholder(i18n::save::base_url_placeholder(l)));
         let output_input = cx.new(|cx| {
-            InputState::new(window, cx).placeholder(i18n::save_output_placeholder_default(l))
+            InputState::new(window, cx).placeholder(i18n::save::output_placeholder_default(l))
         });
         let headers_input = cx.new(|cx| {
             TextareaState::new(window, cx)
                 .rows(3)
-                .placeholder(i18n::headers_placeholder(l))
+                .placeholder(i18n::common::headers_placeholder(l))
                 .default_value(default_headers)
         });
         let cookies_file_input = cx.new(|cx| {
             InputState::new(window, cx)
-                .placeholder(i18n::cookies_path_placeholder(l))
+                .placeholder(i18n::common::cookies_path_placeholder(l))
                 .default_value(opt_path_string(initial_cookies.as_deref()))
         });
         let query_input =
-            cx.new(|cx| InputState::new(window, cx).placeholder(i18n::save_query_placeholder(l)));
+            cx.new(|cx| InputState::new(window, cx).placeholder(i18n::save::query_placeholder(l)));
         let clip_input =
-            cx.new(|cx| InputState::new(window, cx).placeholder(i18n::save_clip_placeholder(l)));
+            cx.new(|cx| InputState::new(window, cx).placeholder(i18n::save::clip_placeholder(l)));
         let manual_keys_input = cx.new(|cx| {
             TextareaState::new(window, cx)
                 .rows(3)
-                .placeholder(i18n::save_manual_keys_placeholder(l))
+                .placeholder(i18n::save::manual_keys_placeholder(l))
         });
 
         let sub_url = cx.subscribe_in(
@@ -225,6 +230,7 @@ impl SaveView {
         });
 
         Self {
+            runtime,
             download_manager,
             url_input,
             base_url_input,
@@ -322,146 +328,31 @@ impl SaveView {
         self.sync_default_output_name(window, cx);
     }
 
-    fn sync_default_output_name(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.loaded.is_none() {
-            self.output_state = OutputState::default();
-            return;
-        }
-        let selected = self.selected_stream_refs();
-        let download_dir = cx.global::<SettingsGlobal>().0.effective_download_dir();
-
-        let mux_plan = if selected.is_empty() {
-            None
-        } else {
-            Some(evaluate_mux_plan(
-                &selected,
-                true,
-                self.merge && self.ffmpeg_available,
-                &download_dir,
-                "",
-            ))
-        };
-
-        match mux_plan {
-            Some(MuxPlan::Mux {
-                output_filename, ..
-            }) => {
-                if self.output_user_edited {
-                    let restored = self.stashed_output_name.take();
-                    self.output_input.update(cx, |s, cx| {
-                        s.set_placeholder(output_filename, window, cx);
-                        if let Some(val) = restored {
-                            s.set_value(val, window, cx);
-                        }
-                    });
-                } else {
-                    self.stashed_output_name = None;
-                    self.output_input.update(cx, |s, cx| {
-                        s.set_placeholder(output_filename.clone(), window, cx);
-                        s.set_value(output_filename, window, cx);
-                    });
-                    self.output_user_edited = false;
-                }
-            }
-            other => {
-                let placeholder = match &other {
-                    Some(plan @ MuxPlan::NoMux) => format_download_target(
-                        plan,
-                        &download_dir.join(compute_selection_hash(&selected)),
-                    ),
-                    _ => i18n::save_select_stream_hint(lang(cx)).to_owned(),
-                };
-                let current_val = self.output_input.read(cx).value().to_string();
-                if self.output_user_edited
-                    && self.stashed_output_name.is_none()
-                    && !current_val.is_empty()
-                {
-                    self.stashed_output_name = Some(current_val);
-                }
-                self.output_input.update(cx, |s, cx| {
-                    s.set_placeholder(placeholder, window, cx);
-                    if !s.value().is_empty() {
-                        s.set_value("", window, cx);
-                    }
-                });
-            }
-        }
-        self.refresh_output_state(cx);
-    }
-
-    fn refresh_output_state(&mut self, cx: &App) {
-        if self.loaded.is_none() {
-            self.output_state = OutputState::default();
-            return;
-        }
-        let selected = self.selected_stream_refs();
-        if selected.is_empty() {
-            self.output_state = OutputState::default();
-            return;
-        }
-        let download_dir = cx.global::<SettingsGlobal>().0.effective_download_dir();
-        let mux_possible = self.ffmpeg_available && default_container_ext(&selected).is_ok();
-        let effective_merge = self.merge && self.ffmpeg_available;
-        let user_out = if effective_merge {
-            self.output_input.read(cx).value().to_string()
-        } else {
-            String::new()
-        };
-        let mux_plan =
-            evaluate_mux_plan(&selected, true, effective_merge, &download_dir, &user_out);
-        let will_mux = mux_plan.will_mux();
-        let ext_error = if will_mux {
-            validate_custom_output_filename(&user_out).err()
-        } else {
-            None
-        };
-        let decrypt_conflict = if ext_error.is_none() {
-            self.download_manager
-                .check_download_conflict(&selected, &mux_plan, &download_dir)
-        } else {
-            None
-        };
-        let encrypted_conflict = if will_mux {
-            self.download_manager
-                .check_download_conflict(&selected, &MuxPlan::NoMux, &download_dir)
-        } else {
-            decrypt_conflict.clone()
-        };
-
-        self.output_state = OutputState {
-            mux_possible,
-            mux_plan: Some(mux_plan),
-            ext_error,
-            decrypt_conflict,
-            encrypted_conflict,
-        };
-    }
-
     fn sync_placeholders(&self, l: Language, window: &mut Window, cx: &mut App) {
         self.url_input.update(cx, |s, cx| {
-            s.set_placeholder(i18n::save_url_placeholder(l), window, cx);
+            s.set_placeholder(i18n::save::url_placeholder(l), window, cx);
         });
         self.base_url_input.update(cx, |s, cx| {
-            s.set_placeholder(i18n::save_base_url_placeholder(l), window, cx);
+            s.set_placeholder(i18n::save::base_url_placeholder(l), window, cx);
         });
         self.headers_input.update(cx, |s, cx| {
-            s.set_placeholder(i18n::headers_placeholder(l), window, cx);
+            s.set_placeholder(i18n::common::headers_placeholder(l), window, cx);
         });
         self.cookies_file_input.update(cx, |s, cx| {
-            s.set_placeholder(i18n::cookies_path_placeholder(l), window, cx);
+            s.set_placeholder(i18n::common::cookies_path_placeholder(l), window, cx);
         });
         self.query_input.update(cx, |s, cx| {
-            s.set_placeholder(i18n::save_query_placeholder(l), window, cx);
+            s.set_placeholder(i18n::save::query_placeholder(l), window, cx);
         });
         self.clip_input.update(cx, |s, cx| {
-            s.set_placeholder(i18n::save_clip_placeholder(l), window, cx);
+            s.set_placeholder(i18n::save::clip_placeholder(l), window, cx);
         });
         self.manual_keys_input.update(cx, |s, cx| {
-            s.set_placeholder(i18n::save_manual_keys_placeholder(l), window, cx);
+            s.set_placeholder(i18n::save::manual_keys_placeholder(l), window, cx);
         });
         if self.loaded.is_none() {
             self.output_input.update(cx, |s, cx| {
-                s.set_placeholder(i18n::save_output_placeholder_default(l), window, cx);
+                s.set_placeholder(i18n::save::output_placeholder_default(l), window, cx);
             });
         }
     }
@@ -489,7 +380,7 @@ impl SaveView {
 
 impl Render for SaveView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let l = lang(cx);
+        let l = active_language(cx);
         let content = v_flex()
             .id("save-view-scroll")
             .size_full()
@@ -499,8 +390,8 @@ impl Render for SaveView {
             .p_6()
             .gap_5()
             .child(page_header(
-                i18n::save_page_title(l),
-                i18n::save_page_subtitle(l),
+                i18n::save::page_title(l),
+                i18n::save::page_subtitle(l),
                 None,
                 cx,
             ))

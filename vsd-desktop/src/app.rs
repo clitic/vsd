@@ -1,4 +1,4 @@
-use std::{path::PathBuf, sync::Arc};
+use std::sync::Arc;
 
 use gpui_kit::{
     AppContext as _, Context, Entity, IntoElement, ParentElement, Render, Styled, Subscription,
@@ -19,19 +19,21 @@ use gpui_kit::{
     prelude::FluentBuilder as _,
     rems,
 };
-use vsd::tokio::sync::mpsc;
+use vsd::tokio::{self, sync::mpsc};
 
 use crate::{
     about::AboutView,
-    capture::CaptureView,
+    capture::{CaptureToSaveEvent, CaptureView},
+    core::{
+        settings::{SettingsGlobal, active_language},
+        util::format_bytes,
+    },
     downloads::{DownloadManager, DownloadManagerEvent, DownloadStatus, DownloadsView},
-    drm::DrmSystem,
-    i18n::{self, Language, lang},
+    i18n::{self, Language},
     license::LicenseView,
-    motion::page_enter,
-    save::SaveView,
-    settings::{SettingsGlobal, SettingsView},
-    util::format_bytes,
+    save::{DownloadQueuedEvent, SaveToLicenseEvent, SaveView},
+    settings::SettingsView,
+    ui::widgets::page_enter,
 };
 
 /// Top-level workspace sections shown in the primary sidebar.
@@ -48,12 +50,12 @@ pub enum ActiveSection {
 impl ActiveSection {
     pub fn title(&self, l: Language) -> &'static str {
         match self {
-            Self::Save => i18n::nav_save(l),
-            Self::Capture => i18n::nav_capture(l),
-            Self::License => i18n::nav_license(l),
-            Self::Downloads => i18n::nav_downloads(l),
-            Self::Settings => i18n::nav_settings(l),
-            Self::About => i18n::nav_about(l),
+            Self::Save => i18n::common::nav_save(l),
+            Self::Capture => i18n::common::nav_capture(l),
+            Self::License => i18n::common::nav_license(l),
+            Self::Downloads => i18n::common::nav_downloads(l),
+            Self::Settings => i18n::common::nav_settings(l),
+            Self::About => i18n::common::nav_about(l),
         }
     }
 
@@ -67,28 +69,6 @@ impl ActiveSection {
             Self::About => "active-page-about",
         }
     }
-}
-
-/// Event emitted when `CaptureView` forwards a captured request to `SaveView`.
-#[derive(Debug, Clone)]
-pub struct CaptureToSaveEvent {
-    pub url: String,
-    pub headers: Vec<(String, String)>,
-    pub cookies_netscape: Option<String>,
-    pub cookies_file: Option<PathBuf>,
-}
-
-/// Event emitted when `SaveView` queues a new download and wants to switch to
-/// the Downloads view.
-#[derive(Debug, Clone, Copy)]
-pub struct DownloadQueuedEvent;
-
-/// Event emitted when `SaveView` requests license keys for a specific PSSH box
-/// in `LicenseView`.
-#[derive(Debug, Clone)]
-pub struct SaveToLicenseEvent {
-    pub pssh_base64: String,
-    pub system: DrmSystem,
 }
 
 pub struct VsdApp {
@@ -110,15 +90,23 @@ pub struct VsdApp {
 
 impl VsdApp {
     pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
+        let runtime = Arc::new(
+            tokio::runtime::Builder::new_multi_thread()
+                .enable_all()
+                .build()
+                .expect("failed to start Tokio runtime"),
+        );
+
         let (dl_tx, mut dl_rx) = mpsc::unbounded_channel::<DownloadManagerEvent>();
         let initial_max_concurrent = cx
             .global::<SettingsGlobal>()
             .0
             .effective_concurrent_downloads();
-        let download_manager = Arc::new(
-            DownloadManager::new(dl_tx, initial_max_concurrent)
-                .expect("failed to initialize download manager"),
-        );
+        let download_manager = Arc::new(DownloadManager::new(
+            runtime.clone(),
+            dl_tx,
+            initial_max_concurrent,
+        ));
 
         let dm_settings = download_manager.clone();
         let sub_settings = cx.observe_global::<SettingsGlobal>(move |_, cx| {
@@ -130,10 +118,11 @@ impl VsdApp {
             cx.notify();
         });
 
-        let save_view = cx.new(|cx| SaveView::new(download_manager.clone(), window, cx));
-        let capture_view = cx.new(|cx| CaptureView::new(download_manager.clone(), window, cx));
-        let license_view = cx.new(|cx| LicenseView::new(download_manager.clone(), window, cx));
-        let downloads_view = cx.new(|_| DownloadsView::new(download_manager.clone()));
+        let save_view =
+            cx.new(|cx| SaveView::new(runtime.clone(), download_manager.clone(), window, cx));
+        let capture_view = cx.new(|cx| CaptureView::new(runtime.clone(), window, cx));
+        let license_view = cx.new(|cx| LicenseView::new(runtime, window, cx));
+        let downloads_view = cx.new(|_| DownloadsView::new(download_manager));
         let settings_view = cx.new(|cx| SettingsView::new(window, cx));
         let about_view = cx.new(|_| AboutView::new());
 
@@ -213,7 +202,7 @@ impl VsdApp {
                         }
                     }
                     DownloadManagerEvent::JobCompleted { target } => {
-                        let msg = i18n::download_finished(lang(cx), &target);
+                        let msg = i18n::common::download_finished(active_language(cx), &target);
                         window.push_notification(Notification::success(msg), cx);
                     }
                 });
@@ -242,7 +231,7 @@ impl VsdApp {
     fn render_sidebar(&self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let active = self.active_section;
         let active_count = self.active_downloads_count;
-        let l = lang(cx);
+        let l = active_language(cx);
 
         let nav_item = |section: ActiveSection, icon: LucideIcon| {
             SidebarMenuItem::new(section.title(l))
@@ -317,7 +306,7 @@ impl VsdApp {
 impl Render for VsdApp {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let download_dir = cx.global::<SettingsGlobal>().0.effective_download_dir();
-        let l = lang(cx);
+        let l = active_language(cx);
 
         let title_bar = TitleBar::new().child(
             h_flex()
@@ -330,7 +319,12 @@ impl Render for VsdApp {
                         .gap_2()
                         .items_center()
                         .child(Icon::new(LucideIcon::Film).small())
-                        .child(div().text_sm().font_semibold().child(i18n::app_title(l)))
+                        .child(
+                            div()
+                                .text_sm()
+                                .font_semibold()
+                                .child(i18n::common::app_title(l)),
+                        )
                         .child(
                             div()
                                 .text_sm()
@@ -411,7 +405,7 @@ impl Render for VsdApp {
                 .ghost()
                 .xsmall()
                 .icon(Icon::new(LucideIcon::Github))
-                .accessibility_label(i18n::github_repo_a11y(l))
+                .accessibility_label(i18n::common::github_repo_a11y(l))
                 .on_click(|_, _, cx| {
                     cx.open_url("https://github.com/clitic/vsd");
                 }),
