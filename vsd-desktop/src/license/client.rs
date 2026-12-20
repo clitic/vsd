@@ -362,8 +362,10 @@ pub(super) async fn request_license_keys(req: LicenseRequest) -> Result<LicenseR
                         pr_state.insert(loaded)
                     }
                 };
-                out_keys
-                    .extend(fetch_playready_keys(&client, cdm, license_url, &pssh_bytes).await?);
+                extend_unique_keys(
+                    &mut out_keys,
+                    fetch_playready_keys(&client, cdm, license_url, &pssh_bytes).await?,
+                );
             }
             SystemId::WideVine => {
                 out_pssh.push((DrmSystem::Widevine, b64));
@@ -381,7 +383,10 @@ pub(super) async fn request_license_keys(req: LicenseRequest) -> Result<LicenseR
                         wv_state.insert(loaded)
                     }
                 };
-                out_keys.extend(fetch_widevine_keys(&client, cdm, license_url, &pssh_bytes).await?);
+                extend_unique_keys(
+                    &mut out_keys,
+                    fetch_widevine_keys(&client, cdm, license_url, &pssh_bytes).await?,
+                );
             }
             _ => {}
         }
@@ -392,4 +397,15 @@ pub(super) async fn request_license_keys(req: LicenseRequest) -> Result<LicenseR
         keys: out_keys,
         warnings,
     })
+}
+
+fn extend_unique_keys(out: &mut Vec<LicenseKeyResult>, incoming: Vec<LicenseKeyResult>) {
+    for entry in incoming {
+        if !out
+            .iter()
+            .any(|k| k.system == entry.system && k.kid == entry.kid && k.key == entry.key)
+        {
+            out.push(entry);
+        }
+    }
 }

@@ -139,8 +139,7 @@ pub(super) fn resume_job_locked(guard: &mut StoreInner, id: u64) -> Result<(), S
         ));
     }
 
-    if let Some(record) = guard.jobs.iter_mut().find(|r| r.snapshot.id == id) {
-        let job = &mut record.snapshot;
+    if let Some(job) = guard.job_mut(id) {
         job.status = DownloadStatus::Queued;
         job.error = None;
         for s in &mut job.streams {

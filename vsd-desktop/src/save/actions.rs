@@ -63,6 +63,26 @@ impl SaveView {
         );
     }
 
+    fn parse_and_focus_headers(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<Vec<(String, String)>> {
+        match parse_headers_lines(&self.headers_input.read(cx).value()) {
+            Ok(parsed) => {
+                self.headers_error = None;
+                Some(parsed)
+            }
+            Err(err) => {
+                self.headers_error = Some(err);
+                self.options_open = true;
+                self.headers_input.focus_handle(cx).focus(window, cx);
+                cx.notify();
+                None
+            }
+        }
+    }
+
     pub(super) fn load_playlist(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.loading_playlist {
             return;
@@ -75,18 +95,8 @@ impl SaveView {
             return;
         }
 
-        let headers = match parse_headers_lines(&self.headers_input.read(cx).value()) {
-            Ok(parsed) => {
-                self.headers_error = None;
-                parsed
-            }
-            Err(err) => {
-                self.headers_error = Some(err);
-                self.options_open = true;
-                self.headers_input.focus_handle(cx).focus(window, cx);
-                cx.notify();
-                return;
-            }
+        let Some(headers) = self.parse_and_focus_headers(window, cx) else {
+            return;
         };
 
         let proxy = match cx.global::<SettingsGlobal>().0.validated_proxy() {
@@ -285,18 +295,8 @@ impl SaveView {
             HashMap::new()
         };
 
-        let headers = match parse_headers_lines(&self.headers_input.read(cx).value()) {
-            Ok(parsed) => {
-                self.headers_error = None;
-                parsed
-            }
-            Err(err) => {
-                self.headers_error = Some(err);
-                self.options_open = true;
-                self.headers_input.focus_handle(cx).focus(window, cx);
-                cx.notify();
-                return;
-            }
+        let Some(headers) = self.parse_and_focus_headers(window, cx) else {
+            return;
         };
         let proxy = match cx.global::<SettingsGlobal>().0.validated_proxy() {
             Ok(p) => p,

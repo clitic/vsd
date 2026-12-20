@@ -429,9 +429,10 @@ pub async fn clean_temp_dir(streams: &[Stream], temp_dir: &Path) -> Result<(), S
         }
     }
     if temp_dir.exists() {
-        let is_empty = std::fs::read_dir(temp_dir)
-            .map(|mut rd| rd.next().is_none())
-            .unwrap_or(false);
+        let is_empty = match fs::read_dir(temp_dir).await {
+            Ok(mut rd) => rd.next_entry().await.ok().flatten().is_none(),
+            Err(_) => false,
+        };
         if is_empty {
             fs::remove_dir(temp_dir)
                 .await

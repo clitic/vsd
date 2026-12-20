@@ -147,6 +147,13 @@ pub(super) struct StoreInner {
 }
 
 impl StoreInner {
+    pub fn job_mut(&mut self, id: u64) -> Option<&mut DownloadJobSnapshot> {
+        self.jobs
+            .iter_mut()
+            .find(|r| r.snapshot.id == id)
+            .map(|r| &mut r.snapshot)
+    }
+
     pub fn snapshot_list(&self) -> Vec<DownloadJobSnapshot> {
         self.jobs.iter().map(|r| r.snapshot.clone()).collect()
     }

@@ -306,11 +306,8 @@ pub(super) fn render_setting_control(
         .into_any_element()
 }
 
-#[allow(clippy::too_many_arguments)]
 pub(super) fn render_browse_control(
-    id: &'static str,
-    browse_title: &'static str,
-    pick_directories: bool,
+    (id, browse_title, pick_directories): (&'static str, &'static str, bool),
     input: &Entity<InputState>,
     on_pick: fn(&mut AppSettings, PathBuf),
     suffix: Option<AnyElement>,

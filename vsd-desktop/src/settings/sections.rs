@@ -105,9 +105,7 @@ impl SettingsView {
                     i18n::settings::download_dir_title(l),
                     Some(i18n::settings::download_dir_desc(l)),
                     render_browse_control(
-                        "download-dir",
-                        i18n::settings::pick_download_dir(l),
-                        true,
+                        ("download-dir", i18n::settings::pick_download_dir(l), true),
                         &self.download_dir_input,
                         |s, p| s.download_dir = p,
                         Some(render_open_dir_button(
@@ -125,9 +123,7 @@ impl SettingsView {
                     i18n::settings::ffmpeg_title(l),
                     Some(ffmpeg_desc),
                     render_browse_control(
-                        "ffmpeg-path",
-                        i18n::settings::pick_ffmpeg(l),
-                        false,
+                        ("ffmpeg-path", i18n::settings::pick_ffmpeg(l), false),
                         &self.ffmpeg_path_input,
                         |s, p| s.ffmpeg_path = Some(p),
                         None,
@@ -212,9 +208,11 @@ impl SettingsView {
                     i18n::common::cookies_file(l),
                     Some(i18n::settings::cookies_desc(l)),
                     render_browse_control(
-                        "default-cookies",
-                        i18n::common::pick_cookies_prompt(l),
-                        false,
+                        (
+                            "default-cookies",
+                            i18n::common::pick_cookies_prompt(l),
+                            false,
+                        ),
                         &self.default_cookies_input,
                         |s, p| s.cookies_path = Some(p),
                         None,
@@ -250,9 +248,7 @@ impl SettingsView {
                     i18n::settings::wvd_title(l),
                     Some(i18n::settings::wvd_desc(l)),
                     render_browse_control(
-                        "wvd-device",
-                        i18n::settings::pick_wvd(l),
-                        false,
+                        ("wvd-device", i18n::settings::pick_wvd(l), false),
                         &self.widevine_device_input,
                         |s, p| s.widevine_device = Some(p),
                         None,
@@ -266,9 +262,7 @@ impl SettingsView {
                     i18n::settings::prd_title(l),
                     Some(i18n::settings::prd_desc(l)),
                     render_browse_control(
-                        "prd-device",
-                        i18n::settings::pick_prd(l),
-                        false,
+                        ("prd-device", i18n::settings::pick_prd(l), false),
                         &self.playready_device_input,
                         |s, p| s.playready_device = Some(p),
                         None,
