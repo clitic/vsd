@@ -17,6 +17,7 @@
 
 ## Features
 
+- [x] **Desktop App Support**: `vsd-desktop` companion app for stream selection, browser capture, DRM license requests, and queued downloads.
 - [x] **DASH & HLS Support**: Supports both DASH `.mpd` manifests and HLS `.m3u8` playlists.
 - [x] **DRM Support**: Decrypt protected content using keys acquired from Widevine and PlayReady license servers.
 - [x] **Subtitles Extraction**: Extract subtitle tracks from fragmented mp4 streams.
@@ -29,7 +30,7 @@
 ### Dependencies
 
 - [ffmpeg](https://www.ffmpeg.org/download.html) (optional, *recommended*) required for transmuxing streams.
-- [chrome](https://www.google.com/chrome) / [chromium](https://www.chromium.org/getting-involved/download-chromium/) (optional) needed only for the [capture](https://clitic.github.io/vsd/cli/#vsd-capture) sub-command. 
+- [chrome](https://www.google.com/chrome) / [chromium](https://www.chromium.org/getting-involved/download-chromium/) (optional) needed only for capturing playlists in `vsd-desktop`.
 
 ### Pre-built Binaries
 
@@ -90,7 +91,7 @@ Add this to your Cargo.toml file.
 
 ```toml
 [dependencies]
-vsd = { version = "0.5", default-features = false, features = ["rustls-tls"]}
+vsd = { version = "0.6", default-features = false, features = ["rustls-tls"]}
 ```
 
 Or add from command line.
@@ -108,6 +109,7 @@ know how to use it.
 
 | Feature | vsd | N_m3u8DL-RE |
 |---|---|---|
+| GUI | ✅ | ❌ |
 | DASH | ✅ | ✅ |
 | HLS | ✅ | ✅ |
 | MSS | ❌ | ✅ |

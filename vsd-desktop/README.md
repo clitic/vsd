@@ -9,6 +9,12 @@
 A desktop application for downloading streams from DASH `.mpd` manifests and HLS `.m3u8` playlists, built on top of [vsd](../vsd) and [GPUI Kit](https://gpui-kit.com).
 
 ```bash
+scoop install vsd-desktop
+```
+
+Or build from source:
+
+```bash
 cargo build -p vsd-desktop --release
 ```
 

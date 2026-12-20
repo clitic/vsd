@@ -11,6 +11,27 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.6.0] - 2026-12-20
+
+### Added
+
+- `VERSION` constant exposing the `vsd` crate version.
+- `MediaPlaylist::output_filename()` helper returning `vsd-{type}-{id}[-{res/lang}].{ext}`.
+- Public `playlist::ClipRange` export.
+- Cooperative cancellation helpers for video and subtitle downloads, with progress task cleanup on drop.
+- Companion `vsd-desktop` GUI application in the workspace.
+
+### Changed
+
+- Removed the `capture` sub-command, `capture` feature flag, `chromiumoxide` / `tokio-stream` optional dependencies, and `Error` `CdpError` conversion (browser capture moved to `vsd-desktop`).
+- Stream output filenames now include resolution (video) or sanitized language (audio/subtitles) when available.
+- Updated dependencies (`base64` 0.23, `dash-mpd-core` 0.1.0 replacing `dash-mpd` 0.20, `playready` 0.4.0, `requestty` 0.7.0, `widevine` 0.2.0).
+
+### Fixed
+
+- Pause and interruption handling across video and subtitle stream downloads.
+- Clippy warnings.
+
 ## [0.5.0] - 2026-06-03
 
 ### Added
@@ -248,7 +269,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [0.1.0] - 2022-06-22
 
-[Unreleased]: https://github.com/clitic/vsd/compare/vsd-0.5.0...HEAD
+[Unreleased]: https://github.com/clitic/vsd/compare/vsd-0.6.0...HEAD
+[0.6.0]: https://github.com/clitic/vsd/compare/vsd-0.5.0...vsd-0.6.0
 [0.5.0]: https://github.com/clitic/vsd/compare/vsd-0.4.3...vsd-0.5.0
 [0.4.3]: https://github.com/clitic/vsd/compare/vsd-0.4.2...vsd-0.4.3
 [0.4.2]: https://github.com/clitic/vsd/compare/vsd-0.4.1...vsd-0.4.2

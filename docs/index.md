@@ -13,6 +13,7 @@ icon: lucide/house
 
 ## Features
 
+- [x] **Desktop App Support**: `vsd-desktop` companion app for stream selection, browser capture, DRM license requests, and queued downloads.
 - [x] **DASH & HLS Support**: Supports both DASH `.mpd` manifests and HLS `.m3u8` playlists.
 - [x] **DRM Support**: Decrypt protected content using keys acquired from Widevine and PlayReady license servers.
 - [x] **Subtitles Extraction**: Extract subtitle tracks from fragmented mp4 streams.
