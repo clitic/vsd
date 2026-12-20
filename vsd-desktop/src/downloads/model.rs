@@ -7,6 +7,7 @@ use std::{
 };
 use vsd::{
     playlist::{MediaPlaylist, MediaType},
+    tokio::sync::{mpsc, oneshot},
     tokio_util::sync::CancellationToken,
 };
 
@@ -118,7 +119,7 @@ pub enum DownloadManagerEvent {
 
 pub(super) struct JobControl {
     pub token: CancellationToken,
-    pub done_rx: async_channel::Receiver<()>,
+    pub done_rx: oneshot::Receiver<()>,
 }
 
 pub(super) struct StoreInner {
@@ -126,8 +127,8 @@ pub(super) struct StoreInner {
     pub jobs: Vec<DownloadJobSnapshot>,
     pub active_tokens: HashMap<u64, JobControl>,
     pub max_concurrent: usize,
-    pub events_tx: async_channel::Sender<DownloadManagerEvent>,
-    pub persist_tx: async_channel::Sender<()>,
+    pub events_tx: mpsc::UnboundedSender<DownloadManagerEvent>,
+    pub persist_tx: mpsc::Sender<()>,
 }
 
 impl StoreInner {
@@ -135,7 +136,7 @@ impl StoreInner {
         let snapshots = self.jobs.clone();
         let _ = self
             .events_tx
-            .try_send(DownloadManagerEvent::JobsChanged(snapshots));
+            .send(DownloadManagerEvent::JobsChanged(snapshots));
         if persist {
             let _ = self.persist_tx.try_send(());
         }
@@ -146,7 +147,7 @@ pub(super) type SchedulableJob = (
     u64,
     DownloadJobSnapshot,
     CancellationToken,
-    async_channel::Sender<()>,
+    oneshot::Sender<()>,
 );
 
 pub(super) type SharedStore = Arc<Mutex<StoreInner>>;

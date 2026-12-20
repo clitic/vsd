@@ -11,7 +11,7 @@ use std::path::{Path, PathBuf};
 use tokio_stream::StreamExt;
 use vsd::{
     cookie::Cookies,
-    tokio::{self, fs},
+    tokio::{self, fs, sync::mpsc},
     tokio_util::sync::CancellationToken,
 };
 
@@ -111,16 +111,16 @@ fn parse_resource_types(tokens: &[String]) -> Result<Vec<ResourceType>, String> 
 pub(super) fn starts_capture_session(
     rt: &tokio::runtime::Runtime,
     options: CaptureOptions,
-    tx: async_channel::Sender<CaptureEvent>,
+    tx: mpsc::UnboundedSender<CaptureEvent>,
 ) -> CaptureSessionHandle {
     let token = CancellationToken::new();
     let session_token = token.clone();
 
     rt.spawn(async move {
         if let Err(err) = run_capture(options, session_token, &tx).await {
-            let _ = tx.send(CaptureEvent::Error(err)).await;
+            let _ = tx.send(CaptureEvent::Error(err));
         }
-        let _ = tx.send(CaptureEvent::Stopped).await;
+        let _ = tx.send(CaptureEvent::Stopped);
     });
 
     CaptureSessionHandle { token }
@@ -129,7 +129,7 @@ pub(super) fn starts_capture_session(
 async fn run_capture(
     options: CaptureOptions,
     token: CancellationToken,
-    tx: &async_channel::Sender<CaptureEvent>,
+    tx: &mpsc::UnboundedSender<CaptureEvent>,
 ) -> Result<(), String> {
     let resource_types = parse_resource_types(&options.resource_types)?;
     let extensions = options
@@ -198,7 +198,7 @@ async fn run_capture(
         .await
         .map_err(|e| format!("Failed to attach network listener: {e}"))?;
 
-    let _ = tx.send(CaptureEvent::Started).await;
+    let _ = tx.send(CaptureEvent::Started);
 
     page.goto(options.url.trim())
         .await
@@ -238,7 +238,7 @@ async fn run_capture(
                     cookie_count: cookies.len(),
                 };
                 next_id += 1;
-                let _ = tx.send(CaptureEvent::RequestCaptured(captured)).await;
+                let _ = tx.send(CaptureEvent::RequestCaptured(captured));
             }
         }
     }

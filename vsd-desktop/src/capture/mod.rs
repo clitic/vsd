@@ -20,6 +20,7 @@ use gpui_kit::{
     div,
     prelude::FluentBuilder as _,
 };
+use vsd::tokio::sync::mpsc;
 
 use self::browser::{
     CaptureEvent, CaptureOptions, CaptureSessionHandle, CapturedRequest,
@@ -151,13 +152,13 @@ impl CaptureView {
         self.capturing = true;
         self.status_error = None;
 
-        let (tx, rx) = async_channel::unbounded();
+        let (tx, mut rx) = mpsc::unbounded_channel();
         let handle = starts_capture_session(self.download_manager.runtime(), opts, tx);
         self.active_session = Some(handle);
         cx.notify();
 
         cx.spawn_in(window, async move |this, cx| {
-            while let Ok(ev) = rx.recv().await {
+            while let Some(ev) = rx.recv().await {
                 let keep_going = this.update_in(cx, |this, _, cx| match ev {
                     CaptureEvent::Started => {
                         this.capturing = true;

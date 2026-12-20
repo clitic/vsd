@@ -4,7 +4,7 @@ use gpui_kit::{
     Context, Focusable as _, Window,
     component::{WindowExt as _, notification::Notification},
 };
-use vsd::reqwest::Url;
+use vsd::{reqwest::Url, tokio::sync::oneshot};
 
 use super::{
     SaveView,
@@ -138,14 +138,14 @@ impl SaveView {
         cx.notify();
 
         let runtime = self.download_manager.runtime().clone();
-        let (tx, rx) = async_channel::bounded(1);
+        let (tx, rx) = oneshot::channel();
         runtime.spawn(async move {
             let res = parse_and_inspect_playlist(req).await;
-            let _ = tx.send(res).await;
+            let _ = tx.send(res);
         });
 
         cx.spawn_in(window, async move |this, cx| {
-            let Ok(res) = rx.recv().await else {
+            let Ok(res) = rx.await else {
                 return;
             };
             let _ = this.update_in(cx, |this, window, cx| {

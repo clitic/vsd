@@ -8,7 +8,7 @@ use std::{
 use vsd::{
     Error as VsdError, PlaylistDownloader, Stream,
     progress::{ProgressCallback, ProgressState},
-    tokio,
+    tokio::{self, sync::oneshot},
     tokio_util::sync::CancellationToken,
 };
 
@@ -78,7 +78,7 @@ struct ActiveJobGuard {
     fallback_title: String,
     token: CancellationToken,
     store: SharedStore,
-    _done_tx: async_channel::Sender<()>,
+    _done_tx: oneshot::Sender<()>,
     completed: bool,
 }
 
@@ -180,7 +180,7 @@ pub(super) async fn run_download_job(
     id: u64,
     initial: DownloadJobSnapshot,
     token: CancellationToken,
-    done_tx: async_channel::Sender<()>,
+    done_tx: oneshot::Sender<()>,
     store: SharedStore,
 ) {
     let mut job_guard = ActiveJobGuard {
@@ -413,5 +413,5 @@ pub(super) async fn run_download_job(
         (batch, guard.events_tx.clone())
     };
     spawn_scheduled_jobs(&tokio::runtime::Handle::current(), &store, batch);
-    let _ = events_tx.try_send(DownloadManagerEvent::JobCompleted { target });
+    let _ = events_tx.send(DownloadManagerEvent::JobCompleted { target });
 }

@@ -6,7 +6,11 @@ use std::{
 };
 use vsd::{
     playlist::MediaPlaylist,
-    tokio::{self, runtime::Runtime},
+    tokio::{
+        self,
+        runtime::Runtime,
+        sync::{mpsc, oneshot},
+    },
     tokio_util::sync::CancellationToken,
 };
 
@@ -35,7 +39,7 @@ pub struct DownloadManager {
 
 impl DownloadManager {
     pub fn new(
-        events_tx: async_channel::Sender<DownloadManagerEvent>,
+        events_tx: mpsc::UnboundedSender<DownloadManagerEvent>,
         max_concurrent: usize,
     ) -> Result<Self, String> {
         let runtime = tokio::runtime::Builder::new_multi_thread()
@@ -64,7 +68,7 @@ impl DownloadManager {
             }
         }
         let next_id = persisted.iter().map(|j| j.id).max().unwrap_or(0) + 1;
-        let (persist_tx, persist_rx) = async_channel::bounded::<()>(1);
+        let (persist_tx, mut persist_rx) = mpsc::channel::<()>(1);
 
         let store = Arc::new(Mutex::new(StoreInner {
             next_id,
@@ -77,7 +81,7 @@ impl DownloadManager {
 
         let persist_store = store.clone();
         runtime.spawn(async move {
-            while persist_rx.recv().await.is_ok() {
+            while persist_rx.recv().await.is_some() {
                 let snapshots = persist_store.lock().unwrap().jobs.clone();
                 let _ = tokio::task::spawn_blocking(move || persist_jobs(&snapshots)).await;
             }
@@ -428,7 +432,7 @@ impl DownloadManager {
             if let Some(ctrl) = ctrl {
                 let store = self.store.clone();
                 self.runtime.spawn(async move {
-                    let _ = ctrl.done_rx.recv().await;
+                    let _ = ctrl.done_rx.await;
                     delete_job_disk_artifacts(temp_dir, mux_output, final_output);
                     schedule_queued_jobs(&tokio::runtime::Handle::current(), &store);
                 });
@@ -484,7 +488,7 @@ pub(super) fn take_next_schedulable_jobs(guard: &mut StoreInner) -> Vec<Schedula
             break;
         };
         let token = CancellationToken::new();
-        let (done_tx, done_rx) = async_channel::bounded::<()>(1);
+        let (done_tx, done_rx) = oneshot::channel::<()>();
         guard.active_tokens.insert(
             id,
             JobControl {

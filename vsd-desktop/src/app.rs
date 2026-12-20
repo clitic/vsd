@@ -19,6 +19,7 @@ use gpui_kit::{
     prelude::FluentBuilder as _,
     rems,
 };
+use vsd::tokio::sync::mpsc;
 
 use crate::{
     about::AboutView,
@@ -96,7 +97,7 @@ pub struct VsdApp {
 
 impl VsdApp {
     pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let (dl_tx, dl_rx) = async_channel::unbounded::<DownloadManagerEvent>();
+        let (dl_tx, mut dl_rx) = mpsc::unbounded_channel::<DownloadManagerEvent>();
         let initial_max_concurrent = cx
             .global::<SettingsGlobal>()
             .0
@@ -163,7 +164,7 @@ impl VsdApp {
         );
 
         cx.spawn_in(window, async move |this, cx| {
-            while let Ok(ev) = dl_rx.recv().await {
+            while let Some(ev) = dl_rx.recv().await {
                 let keep_going = this.update_in(cx, |this, window, cx| match ev {
                     DownloadManagerEvent::JobsChanged(snapshots) => {
                         this.active_downloads_count =

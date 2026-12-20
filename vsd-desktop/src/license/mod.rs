@@ -18,6 +18,7 @@ use crate::{
     widgets::{page_header, paste_clipboard_into_input, validated_global_proxy},
 };
 use gpui_kit::component::input::{InputEvent, InputState, TextareaState};
+use vsd::tokio::sync::oneshot;
 
 pub struct LicenseView {
     download_manager: Arc<DownloadManager>,
@@ -290,14 +291,14 @@ impl LicenseView {
         cx.notify();
 
         let runtime = self.download_manager.runtime().clone();
-        let (tx, rx) = async_channel::bounded(1);
+        let (tx, rx) = oneshot::channel();
         runtime.spawn(async move {
             let res = request_license_keys(req).await;
-            let _ = tx.send(res).await;
+            let _ = tx.send(res);
         });
 
         cx.spawn_in(window, async move |this, cx| {
-            let Ok(res) = rx.recv().await else {
+            let Ok(res) = rx.await else {
                 return;
             };
             let _ = this.update_in(cx, |this, _window, cx| {
