@@ -33,7 +33,7 @@ Download pre-built binaries for `vsd-desktop` from the [releases page](https://g
 
     [:lucide-download: arm64](https://github.com/clitic/vsd/releases/download/vsd-{{ version }}/vsd-desktop-{{ version }}-aarch64-apple-darwin.tar.xz){ .md-button }
 
-## vsd CLI
+## CLI
 
 Download pre-built binaries for `vsd` from the [releases page](https://github.com/clitic/vsd/releases) or grab the [latest CI builds](https://nightly.link/clitic/vsd/workflows/build/main). Extract the binary and add its path to your system's `PATH`.
 
