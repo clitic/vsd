@@ -1,0 +1,8 @@
+<svg width="192" height="60" viewBox="0 0 192 60" fill="none" xmlns="http://www.w3.org/2000/svg">
+  <rect x="1.5" y="1.5" width="189" height="57" rx="12" fill="#2B2B36" stroke="#44475A" stroke-width="1.5"/>
+  <svg x="18" y="17" width="26" height="26" viewBox="0 0 448 512"><path fill="#F8F8F2" d="m0 93.7 183.6-25.3v177.4H0zm0 324.6 183.6 25.3V268.4H0zm203.8 28L448 480V268.4H203.8zm0-380.6v180.1H448V32z"/></svg>
+  <text x="55" y="27" fill="#F8F8F2" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="16" font-weight="700">Windows</text>
+  <text x="55" y="43" fill="#B8BAC8" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="11.5" font-weight="500">arm64</text>
+  <circle cx="160" cy="30" r="15" fill="#51F07A"/>
+  <path d="M 160 22.5 V 36.5 M 154.2 31 L 160 36.8 L 165.8 31" fill="none" stroke="#2B2B36" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round"/>
+</svg>

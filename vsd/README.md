@@ -32,9 +32,18 @@
 - [ffmpeg](https://www.ffmpeg.org/download.html) (optional, *recommended*) required for transmuxing streams.
 - [chrome](https://www.google.com/chrome) / [chromium](https://www.chromium.org/getting-involved/download-chromium/) (optional) needed only for capturing playlists in `vsd-desktop`.
 
-### Pre-built Binaries
+### Desktop App
 
-Visit the [releases page](https://github.com/clitic/vsd/releases) for pre-built binaries or grab the [latest CI builds](https://nightly.link/clitic/vsd/workflows/build/main). Extract the binary and add its path to your system's `PATH`.
+Download pre-built binaries for `vsd-desktop` from the [releases page](https://github.com/clitic/vsd/releases) or grab the [latest CI builds](https://nightly.link/clitic/vsd/workflows/build/main).
+
+| Windows | Linux | macOS |
+| :---: | :---: | :---: |
+| <a href="https://github.com/clitic/vsd/releases/download/vsd-0.6.0/vsd-desktop-0.6.0-x86_64-pc-windows-msvc.zip"><img src="https://raw.githubusercontent.com/clitic/vsd/refs/heads/main/docs/assets/download-x86_64-pc-windows-msvc.svg" alt="Download vsd-desktop for Windows (x86_64)" height="44px"></a> | <a href="https://github.com/clitic/vsd/releases/download/vsd-0.6.0/vsd-desktop-0.6.0-x86_64-unknown-linux-gnu.tar.xz"><img src="https://raw.githubusercontent.com/clitic/vsd/refs/heads/main/docs/assets/download-x86_64-unknown-linux-gnu.svg" alt="Download vsd-desktop for Linux (x86_64)" height="44px"></a> | |
+| <a href="https://github.com/clitic/vsd/releases/download/vsd-0.6.0/vsd-desktop-0.6.0-aarch64-pc-windows-msvc.zip"><img src="https://raw.githubusercontent.com/clitic/vsd/refs/heads/main/docs/assets/download-aarch64-pc-windows-msvc.svg" alt="Download vsd-desktop for Windows (arm64)" height="44px"></a> | <a href="https://github.com/clitic/vsd/releases/download/vsd-0.6.0/vsd-desktop-0.6.0-aarch64-unknown-linux-gnu.tar.xz"><img src="https://raw.githubusercontent.com/clitic/vsd/refs/heads/main/docs/assets/download-aarch64-unknown-linux-gnu.svg" alt="Download vsd-desktop for Linux (arm64)" height="44px"></a> | <a href="https://github.com/clitic/vsd/releases/download/vsd-0.6.0/vsd-desktop-0.6.0-aarch64-apple-darwin.tar.xz"><img src="https://raw.githubusercontent.com/clitic/vsd/refs/heads/main/docs/assets/download-aarch64-apple-darwin.svg" alt="Download vsd-desktop for macOS (arm64)" height="44px"></a> |
+
+### vsd CLI
+
+Download pre-built binaries for `vsd` from the [releases page](https://github.com/clitic/vsd/releases) or grab the [latest CI builds](https://nightly.link/clitic/vsd/workflows/build/main). Extract the binary and add its path to your system's `PATH`. You can also install via Cargo (`cargo install vsd`).
 
 [![Packaging Status](https://repology.org/badge/vertical-allrepos/vsd.svg)](https://repology.org/project/vsd/versions)
 
