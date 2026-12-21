@@ -10,20 +10,20 @@ icon: fontawesome/brands/android
     pkg update
     pkg upgrade
     pkg install ffmpeg
-    ln -s /storage/emulated/0/Download Download
+    ln -s /storage/emulated/0/Download download
     ```
 
-2. Install [vsd in termux](https://clitic.github.io/vsd/build/#termux). Currently, only `arm64-v8a` binaries pre-builts are available which can be installed using this command.
+2. Install [vsd in Termux](https://clitic.github.io/vsd/build/#termux). Currently, only `arm64-v8a` pre-built binaries are available, which can be installed using this command.
 
     ```bash
-    curl -L https://github.com/clitic/vsd/releases/download/vsd-0.6.0/vsd-0.6.0-aarch64-linux-android.tar.xz | tar xJC $PREFIX/bin
+    curl -L https://github.com/clitic/vsd/releases/download/vsd-{{ version }}/vsd-{{ version }}-aarch64-linux-android.tar.xz | tar xJC $PREFIX/bin
     ```
 
-3. Use third party browsers like [Lemur Browser](https://play.google.com/store/apps/details?id=com.lemurbrowser.exts) (*developer tools*) or [Via Browser](https://play.google.com/store/apps/details?id=mark.via.gp) (*tools > resource sniffer*) to find playlists within the websites.
+3. Use third-party browsers like [Lemur Browser](https://play.google.com/store/apps/details?id=com.lemurbrowser.exts) (*developer tools*) or [Via Browser](https://play.google.com/store/apps/details?id=mark.via.gp) (*tools > resource sniffer*) to find playlists on websites.
 
-4. Now run `vsd` command as usual, the streams would be directly downloaded in your android's downloads folder.  
+4. Now run the `vsd` command as usual. The streams will be downloaded directly into your Android's Downloads folder.
 
     ```bash
-    cd Download
+    cd download
     vsd save -o video.mp4 https://..
     ```

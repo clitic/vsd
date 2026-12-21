@@ -14,24 +14,24 @@ use reqwest::{
 use std::{collections::HashMap, path::PathBuf, sync::Arc, time::Duration};
 use tokio::fs;
 
-/// Download streams from DASH or HLS playlist.
+/// Download streams from a DASH or HLS playlist.
 #[derive(Args, Clone, Debug)]
 pub struct Save {
     /// https://.. (playlist) | .m3u8 | .mpd
     #[arg(required = true)]
     pub input: String,
 
-    /// Baseurl for resolving relative segment paths for local playlist.
+    /// Base URL for resolving relative segment paths for a local playlist.
     #[arg(long, value_name = "URL")]
     pub base_url: Option<Url>,
 
     /// Output file path for the muxed file using ffmpeg.
     ///
-    /// This will overwrite existing output file and delete downloaded streams.
+    /// This will overwrite an existing output file and delete downloaded streams.
     #[arg(short, long, value_name = "PATH")]
     pub output: Option<PathBuf>,
 
-    /// Output playlist metadata as json instead of downloading streams.
+    /// Output playlist metadata as JSON instead of downloading streams.
     #[arg(long)]
     pub parse: bool,
 
@@ -39,17 +39,17 @@ pub struct Save {
     #[arg(long, value_name = "CODEC", default_value = "copy")]
     pub subs_codec: String,
 
-    /// Cookies file path for requests (netscape cookie file).
+    /// Cookies file path for requests (Netscape cookie file).
     #[arg(long, value_name = "PATH", help_heading = "Client Options")]
     pub cookies: Option<PathBuf>,
 
-    /// Additional headers for requests in same format as curl.
+    /// Additional headers for requests in the same format as curl.
     ///
     /// This option can be used multiple times.
     #[arg(short = 'H', long = "header", value_name = "KEY:VALUE", help_heading = "Client Options", value_parser = Self::parse_header)]
     pub headers: Vec<(HeaderName, HeaderValue)>,
 
-    /// Proxy server url (http, https, or socks).
+    /// Proxy server URL (http, https, or socks).
     #[arg(long, help_heading = "Client Options", value_parser = Self::parse_proxy)]
     pub proxy: Option<Proxy>,
 
@@ -57,7 +57,7 @@ pub struct Save {
     #[arg(long, value_name = "KEY=VALUE&…", help_heading = "Client Options")]
     pub query: Option<String>,
 
-    /// Decryption keys for drm protected content in hex format.
+    /// Decryption keys for DRM-protected content in hex format.
     #[arg(long, value_name = "KID:KEY;…", help_heading = "Decrypt Options", default_value = "", hide_default_value = true, value_parser = Self::parse_keys)]
     pub keys: HashMap<String, String>,
 
@@ -79,7 +79,7 @@ pub struct Save {
     #[arg(short, long, value_name = "PATH", help_heading = "Download Options")]
     pub directory: Option<PathBuf>,
 
-    /// Disable segments merging.
+    /// Disable segment merging.
     #[arg(long, help_heading = "Download Options")]
     pub no_merge: bool,
 
@@ -104,7 +104,7 @@ pub struct Save {
     )]
     pub list_formats: bool,
 
-    /// List available streams metadata as json.
+    /// List available stream metadata as JSON.
     #[arg(long, help_heading = "Format Selection Options")]
     pub list_formats_json: bool,
 

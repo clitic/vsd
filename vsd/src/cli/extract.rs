@@ -4,12 +4,12 @@ use std::path::PathBuf;
 use tokio::fs;
 use vsd_mp4::sub::{StppSubsParser, WvttSubsParser};
 
-/// Extract subtitles from a fragmented mp4 file.
+/// Extract subtitles from a fragmented MP4 file.
 #[derive(Args, Clone, Debug)]
 pub struct Extract {
-    /// Fragmented mp4 file path containing either wvtt (webvtt) or stpp (ttml) boxes.
+    /// Fragmented MP4 file path containing either wvtt (webvtt) or stpp (ttml) boxes.
     ///
-    /// For multiple segments, use merge sub-command to combine them into a single file first.
+    /// For multiple segments, use the merge sub-command to combine them into a single file first.
     #[arg(required = true)]
     input: PathBuf,
 

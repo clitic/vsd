@@ -23,7 +23,7 @@ pub struct WvttSubsParser {
 }
 
 impl WvttSubsParser {
-    /// Creates a new `Mp4VttParser` from the given initialization segment.
+    /// Creates a new `WvttSubsParser` from the given initialization segment.
     pub fn from_init(data: &[u8]) -> Result<Self> {
         let saw_wvtt = data!(false);
         let timescale = data!();
@@ -230,7 +230,7 @@ impl WvttSubsParser {
                     );
                 };
 
-                // If no sampleSize was specified, it's assumed that this presentation
+                // If no sample_size was specified, it's assumed that this presentation
                 // corresponds to only a single cue.
                 if !(presentation.sample_size.is_some()
                     && (total_size < presentation.sample_size.unwrap_or_default() as i32))
@@ -241,7 +241,9 @@ impl WvttSubsParser {
         }
 
         if reader.has_more_data() {
-            bail!("MDAT which contain VTT cues and non-VTT data are not currently supported.");
+            bail!(
+                "MDAT boxes which contain VTT cues and non-VTT data are not currently supported."
+            );
         };
 
         Ok(cues.into_iter().flatten().collect())

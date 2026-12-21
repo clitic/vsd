@@ -4,7 +4,7 @@ icon: lucide/terminal
 
 # VSD CLI
 
-This document contains cli reference for the `vsd` command-line program.
+This document contains the CLI reference for the `vsd` command-line program.
 
 ## Command Overview
 
@@ -27,11 +27,11 @@ vsd [OPTIONS] <COMMAND>
 
 | Command | Description |
 |---------|-------------|
-| `decrypt` | Decrypt CENC encrypted mp4 files |
-| `extract` | Extract subtitles from a fragmented mp4 file |
+| `decrypt` | Decrypt CENC-encrypted MP4 files |
+| `extract` | Extract subtitles from a fragmented MP4 file |
 | `license` | Request content keys from a license server |
 | `merge` | Merge multiple media segments into a single file |
-| `save` | Download streams from DASH or HLS playlist |
+| `save` | Download streams from a DASH or HLS playlist |
 
 **Global Options:**
 
@@ -45,7 +45,7 @@ vsd [OPTIONS] <COMMAND>
 
 ### `vsd decrypt`
 
-Decrypt CENC encrypted mp4 files.
+Decrypt CENC-encrypted MP4 files.
 
 Supports cenc, cens, cbc1 and cbcs protection schemes.
 
@@ -55,7 +55,7 @@ vsd decrypt [OPTIONS] <INPUT>
 
 **Arguments:**
 
-- `<INPUT>`: Fragmented mp4 file path to decrypt *(required)*
+- `<INPUT>`: Fragmented MP4 file path to decrypt *(required)*
 
 **Options:**
 
@@ -69,7 +69,7 @@ vsd decrypt [OPTIONS] <INPUT>
 
 ### `vsd extract`
 
-Extract subtitles from a fragmented mp4 file
+Extract subtitles from a fragmented MP4 file
 
 ```
 vsd extract [OPTIONS] <INPUT>
@@ -77,9 +77,9 @@ vsd extract [OPTIONS] <INPUT>
 
 **Arguments:**
 
-- `<INPUT>`: Fragmented mp4 file path containing either wvtt (webvtt) or stpp (ttml) boxes.
+- `<INPUT>`: Fragmented MP4 file path containing either wvtt (webvtt) or stpp (ttml) boxes.
 
-For multiple segments, use merge sub-command to combine them into a single file first. *(required)*
+For multiple segments, use the merge sub-command to combine them into a single file first. *(required)*
 
 **Options:**
 
@@ -106,23 +106,23 @@ vsd license [OPTIONS] <INPUT>
 
 | Flag | Description |
 |------|-------------|
-| `-H, --header` | Additional headers for license request in same format as curl.<br><br>This option can be used multiple times. |
+| `-H, --header` | Additional headers for the license request in the same format as curl.<br><br>This option can be used multiple times. |
 
-**Playready Options:**
+**PlayReady Options:**
 
 | Flag | Description |
 |------|-------------|
-| `--playready-device` | Path to the playready device (.prd) file.<br><br>To create a .prd file, see https://pypi.org/project/pyplayready |
-| `--playready-url` | Playready license server url |
-| `--skip-playready` | Skip playready license request |
+| `--playready-device` | Path to the PlayReady device (.prd) file.<br><br>To create a .prd file, see https://pypi.org/project/pyplayready |
+| `--playready-url` | PlayReady license server URL |
+| `--skip-playready` | Skip PlayReady license request |
 
 **Widevine Options:**
 
 | Flag | Description |
 |------|-------------|
-| `--widevine-device` | Path to the widevine device (.wvd) file.<br><br>To create a .wvd file, see https://pypi.org/project/pywidevine |
-| `--widevine-url` | Widevine license server url |
-| `--skip-widevine` | Skip widevine license request |
+| `--widevine-device` | Path to the Widevine device (.wvd) file.<br><br>To create a .wvd file, see https://pypi.org/project/pywidevine |
+| `--widevine-url` | Widevine license server URL |
+| `--skip-widevine` | Skip Widevine license request |
 
 [↑ Back to top](#command-overview)
 
@@ -143,13 +143,13 @@ vsd merge [OPTIONS] <INPUT>
 | Flag | Description |
 |------|-------------|
 | `-o, --output` | Output file path for the merged file |
-| `-t, --type` | Merge strategy to use.<br><br>binary: raw byte concatenation. ffmpeg: use concat demuxer for container aware merging.<br>*Possible values:* `binary`, `ffmpeg`<br>*Default:* `binary` |
+| `-t, --type` | Merge strategy to use.<br><br>binary: raw byte concatenation. ffmpeg: use concat demuxer for container-aware merging.<br>*Possible values:* `binary`, `ffmpeg`<br>*Default:* `binary` |
 
 [↑ Back to top](#command-overview)
 
 ### `vsd save`
 
-Download streams from DASH or HLS playlist
+Download streams from a DASH or HLS playlist
 
 ```
 vsd save [OPTIONS] <INPUT>
@@ -163,25 +163,25 @@ vsd save [OPTIONS] <INPUT>
 
 | Flag | Description |
 |------|-------------|
-| `--base-url` | Baseurl for resolving relative segment paths for local playlist |
-| `-o, --output` | Output file path for the muxed file using ffmpeg.<br><br>This will overwrite existing output file and delete downloaded streams. |
-| `--parse` | Output playlist metadata as json instead of downloading streams |
+| `--base-url` | Base URL for resolving relative segment paths for a local playlist |
+| `-o, --output` | Output file path for the muxed file using ffmpeg.<br><br>This will overwrite an existing output file and delete downloaded streams. |
+| `--parse` | Output playlist metadata as JSON instead of downloading streams |
 | `--subs-codec` | Force a specific subtitle codec for muxing<br>*Default:* `copy` |
 
 **Client Options:**
 
 | Flag | Description |
 |------|-------------|
-| `--cookies` | Cookies file path for requests (netscape cookie file) |
-| `-H, --header` | Additional headers for requests in same format as curl.<br><br>This option can be used multiple times. |
-| `--proxy` | Proxy server url (http, https, or socks) |
+| `--cookies` | Cookies file path for requests (Netscape cookie file) |
+| `-H, --header` | Additional headers for requests in the same format as curl.<br><br>This option can be used multiple times. |
+| `--proxy` | Proxy server URL (http, https, or socks) |
 | `--query` | Additional query parameters for requests |
 
 **Decrypt Options:**
 
 | Flag | Description |
 |------|-------------|
-| `--keys` | Decryption keys for drm protected content in hex format |
+| `--keys` | Decryption keys for DRM-protected content in hex format |
 | `--no-decrypt` | Disable decryption and download encrypted streams |
 
 **Download Options:**
@@ -190,7 +190,7 @@ vsd save [OPTIONS] <INPUT>
 |------|-------------|
 | `--clip` | Download a specific section of the stream (not accurate clipping).<br><br>Accepts time values in HH:MM:SS.SS, MM:SS.SS, or SS.SS formats. |
 | `-d, --directory` | Directory path for downloaded streams |
-| `--no-merge` | Disable segments merging |
+| `--no-merge` | Disable segment merging |
 | `--no-resume` | Disable resume and force re-downloading |
 | `--retries` | Maximum retry attempts per segment<br>*Default:* `10` |
 | `-t, --threads` | Maximum number of concurrent download threads (1–16)<br>*Default:* `5` |
@@ -200,7 +200,7 @@ vsd save [OPTIONS] <INPUT>
 | Flag | Description |
 |------|-------------|
 | `-F, --list-formats` | List available streams in a table format |
-| `--list-formats-json` | List available streams metadata as json |
+| `--list-formats-json` | List available stream metadata as JSON |
 | `-f, --format` | Format expression for selecting streams.<br><br>Visit https://clitic.github.io/vsd/usage/#format-selection for more info.<br>*Default:* `b+s+allund` |
 | `-i, --interactive` | Enable interactive stream selection menu with styled prompts |
 | `-I, --interactive-raw` | Enable interactive stream selection menu with plain text prompts |

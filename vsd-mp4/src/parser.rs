@@ -276,10 +276,10 @@ pub fn visual_sample_entry(mut box_: ParsedBox) -> CallbackResult {
     Ok(())
 }
 
-/// A callback that tells the Mp4 parser to treat the body of a box as a audio
-/// sample entry.  A audio sample entry has some fixed-sized fields
+/// A callback that tells the Mp4 parser to treat the body of a box as an audio
+/// sample entry.  An audio sample entry has some fixed-sized fields
 /// describing the audio codec parameters, followed by an arbitrary number of
-/// ppended children.  Each child is a box.
+/// appended children.  Each child is a box.
 pub fn audio_sample_entry(mut box_: ParsedBox) -> CallbackResult {
     // The "reader" starts at the payload, so we need to add the header to the
     // start position.  The header size varies.
@@ -311,7 +311,7 @@ pub fn audio_sample_entry(mut box_: ParsedBox) -> CallbackResult {
         // 2 bytes compression ID
         // 2 bytes packet size
         // 2 bytes sample rate
-        // 2 byte reserved
+        // 2 bytes reserved
         box_.reader.skip(12)?;
     }
 
@@ -387,12 +387,12 @@ pub struct ParsedBox<'a> {
     /// The box name, a 4-character string (fourcc).
     pub name: String,
     /// The parser that parsed this box. The parser can be used to parse child
-    /// boxes where the configuration of the current parser is needed to parsed
+    /// boxes where the configuration of the current parser is needed to parse
     /// other boxes.
     pub parser: &'a mut Mp4Parser,
     /// If true, allows reading partial payloads from some boxes. If the goal is a
     /// child box, we can sometimes find it without enough data to find all child
-    /// boxes. This property allows the partialOkay flag from parse() to be
+    /// boxes. This property allows the partial_okay flag from parse() to be
     /// propagated through methods like children().
     pub partial_okay: bool,
     /// If true, stop reading if an incomplete box is detected.
@@ -407,7 +407,7 @@ pub struct ParsedBox<'a> {
     /// The flags for a full box, null for basic boxes.
     pub flags: Option<u32>,
     /// The reader for this box is only for this box. Reading or not reading to
-    /// the end will have no affect on the parser reading other sibling boxes.
+    /// the end will have no effect on the parser reading other sibling boxes.
     pub reader: Reader,
     /// If true, the box header had a 64-bit size field.  This affects the offsets
     /// of other fields.

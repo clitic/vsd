@@ -16,7 +16,7 @@ use crate::{
 pub struct StppSubsParser;
 
 impl StppSubsParser {
-    /// Creates a new `Mp4TtmlParser` from the given initialization segment.
+    /// Creates a new `StppSubsParser` from the given initialization segment.
     pub fn from_init(data: &[u8]) -> Result<Self> {
         let saw_stpp = data!(false);
         let saw_stpp_c = saw_stpp.clone();

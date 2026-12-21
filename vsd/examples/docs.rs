@@ -16,7 +16,7 @@ fn generate_markdown(cmd: &Command) -> String {
     buffer.push_str(&format!(
         "---\nicon: lucide/terminal\n---\n\n\
         # {} CLI\n\n\
-        This document contains cli reference for the `vsd` command-line program.\n\n",
+        This document contains the CLI reference for the `vsd` command-line program.\n\n",
         cmd.get_name().to_uppercase(),
     ));
 

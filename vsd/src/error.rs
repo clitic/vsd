@@ -51,13 +51,13 @@ impl std::error::Error for Error {}
 impl std::fmt::Display for Error {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            Self::CookieParse(x) => write!(f, "Failed to parse netscape cookie: {}.", x),
-            Self::DashParse(x) => write!(f, "Failed to resolve dash addressing: {}", x),
+            Self::CookieParse(x) => write!(f, "Failed to parse Netscape cookie: {}.", x),
+            Self::DashParse(x) => write!(f, "Failed to resolve DASH addressing: {}", x),
             Self::DownloadInterrupted => write!(f, "Download interrupted due to ctrl+c."),
             Self::FfmpegFailed { code, message } => {
                 write!(f, "Failed to execute ffmpeg ({}): {}", code, message)
             }
-            Self::FormatParse(x) => write!(f, "Failed to parse format expr: {}.", x),
+            Self::FormatParse(x) => write!(f, "Failed to parse format expression: {}.", x),
             Self::MissingKey(x) => write!(f, "Missing decryption key for {}.", x),
             Self::MissingSegments => write!(f, "Stream contains no segments."),
             Self::Mp4Parse(x) => write!(f, "vsd-mp4: {}", x),

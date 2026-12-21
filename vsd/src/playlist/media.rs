@@ -85,7 +85,7 @@ impl MediaPlaylist {
 
     /// Downloads the media playlist segments.
     ///
-    /// Spawns a progress bar updates callback, matches the media type (video/audio vs subtitles),
+    /// Spawns a progress bar update callback, matches the media type (video/audio vs subtitles),
     /// and delegates segment downloading to the core downloader modules.
     ///
     /// # Errors

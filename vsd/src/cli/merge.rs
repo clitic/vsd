@@ -21,7 +21,7 @@ pub struct Merge {
     /// Merge strategy to use.
     ///
     /// binary: raw byte concatenation.
-    /// ffmpeg: use concat demuxer for container aware merging.
+    /// ffmpeg: use concat demuxer for container-aware merging.
     #[arg(short = 't', long = "type", value_enum, default_value_t = MergeType::Binary)]
     typ: MergeType,
 }

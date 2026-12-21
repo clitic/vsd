@@ -263,7 +263,7 @@ impl FileDownloader {
 
         for attempt in 0..=max_retries {
             if attempt > 0 {
-                trace!("ReFetching {} (file@{})", url, range_label);
+                trace!("Refetching {} (file@{})", url, range_label);
                 tokio::time::sleep(std::time::Duration::from_millis(500)).await;
             }
 
@@ -343,7 +343,7 @@ impl FileDownloader {
 
         if total_chunks > next_idx {
             bail!(
-                "Download incomplete, received only {}/{} chunks.",
+                "Download incomplete: received only {}/{} chunks.",
                 next_idx,
                 total_chunks,
             );

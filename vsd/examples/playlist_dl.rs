@@ -1,8 +1,8 @@
-// This example shows using vsd as library in other rust project.
+// This example shows using vsd as a library in another Rust project.
 // Also see https://github.com/clitic/vsd/blob/main/vsd/src/core/playlist.rs
 //
 // [dependencies]
-// vsd = { version = "0.5", default-features = false, features = ["rustls-tls"]}
+// vsd = { version = "0.6", default-features = false, features = ["rustls-tls"]}
 
 use std::{io::Write, sync::Arc};
 use vsd::{

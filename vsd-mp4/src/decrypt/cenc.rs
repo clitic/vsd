@@ -44,7 +44,7 @@ impl CencDecrypter {
         })
     }
 
-    /// Creates a new `CencDecrypter` with a decryption key and pre-parse initialization data.
+    /// Creates a new `CencDecrypter` with a decryption key and pre-parsed initialization data.
     ///
     /// The initialization data (`init`) represents the MP4 metadata/header (e.g., `moov` box),
     /// which is parsed to extract the track encryption (`tenc`) and scheme type (`schm`) parameters.

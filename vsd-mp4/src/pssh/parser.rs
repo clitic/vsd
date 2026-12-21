@@ -62,7 +62,7 @@ impl PsshBox {
         };
 
         if box_.flags.is_none() {
-            bail!("PSSH boxes are full boxes and must have a valid flag.");
+            bail!("PSSH boxes are full boxes and must have valid flags.");
         }
 
         if box_version > 1 {

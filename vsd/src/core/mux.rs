@@ -64,7 +64,7 @@ impl Muxer {
             .count()
             > 1
         {
-            warn!("--output is ignored when multiple vid streams are selected.");
+            warn!("--output is ignored when multiple video streams are selected.");
             return false;
         }
         true
@@ -202,7 +202,7 @@ impl Muxer {
         Ok(())
     }
 
-    /// Deletes the temporary video, audio, and subtitle stream segment files and optional clean directory.
+    /// Deletes the temporary video, audio, and subtitle stream segment files and optionally removes the empty directory.
     pub async fn clean(&self, directory: Option<&Path>) -> Result<()> {
         for stream in &self.0 {
             if stream.path.exists() {

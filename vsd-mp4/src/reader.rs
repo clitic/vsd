@@ -67,7 +67,7 @@ impl Reader {
         Ok(())
     }
 
-    /// Reads a 8-bit unsigned integer.
+    /// Reads an 8-bit unsigned integer.
     ///
     /// # Errors
     ///

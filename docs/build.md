@@ -6,7 +6,7 @@ icon: lucide/hammer
 
 ## Dependencies
 
-- [C/C++](https://github.com/llvm/llvm-project/releases) and [Rust](https://www.rust-lang.org) compiler
+- [C/C++](https://github.com/llvm/llvm-project/releases) and [Rust](https://www.rust-lang.org) compilers
 - [cmake](https://cmake.org/download)
 - [protoc](https://github.com/protocolbuffers/protobuf/releases)
 
@@ -27,7 +27,7 @@ These features can be enabled or disabled using cargo’s `--features` flag.
 git clone https://github.com/clitic/vsd --depth 1
 cd vsd
 cargo build -p vsd --release
-# optional - generate cli docs (docs/cli.md)
+# optional - generate CLI docs (docs/cli.md)
 cargo run -p vsd --example docs --all-features
 ```
 
@@ -72,12 +72,12 @@ cargo run -p vsd --example docs --all-features
     ```
 
     !!! note
-        - If you are not targeting termux, you can omit the `-C link-args=-Wl,-rpath=...` flag.
-        - Building with the `rustls-tls` feature on android requires [additional configuration](https://docs.rs/rustls-platform-verifier/latest/rustls_platform_verifier/#android) to verify TLS certificates correctly.
+        - If you are not targeting Termux, you can omit the `-C link-args=-Wl,-rpath=...` flag.
+        - Building with the `rustls-tls` feature on Android requires [additional configuration](https://docs.rs/rustls-platform-verifier/latest/rustls_platform_verifier/#android) to verify TLS certificates correctly.
 
 #### Termux
 
-You can also compile vsd directly on android using [Termux](https://f-droid.org/en/packages/com.termux).
+You can also compile vsd directly on Android using [Termux](https://f-droid.org/en/packages/com.termux).
 
 ```bash
 pkg update
@@ -122,7 +122,7 @@ AR=llvm-ar \
 
 ### Linux (MUSL)
 
-1. Install [Zig](https://ziglang.org/download) and [cargo-zigbuild](https://github.com/rust-cross/cargo-zigbuild) on ypur system.
+1. Install [Zig](https://ziglang.org/download) and [cargo-zigbuild](https://github.com/rust-cross/cargo-zigbuild) on your system.
 
     ```bash
     cargo install cargo-zigbuild
@@ -131,7 +131,8 @@ AR=llvm-ar \
 2. Add desired build targets using rustup.
 
     ```bash
-    rustup target add aarch64-unknown-linux-musl x86_64-unknown-linux-musl
+    rustup target add aarch64-unknown-linux-musl
+    rustup target add x86_64-unknown-linux-musl
     ```
 
 3. Now build with desired target using cargo-zigbuild.
@@ -154,7 +155,8 @@ AR=llvm-ar \
 2. Add desired build targets using rustup.
 
     ```bash
-    rustup target add aarch64-pc-windows-msvc x86_64-pc-windows-msvc
+    rustup target add aarch64-pc-windows-msvc
+    rustup target add x86_64-pc-windows-msvc
     ```
 
 3. Now build with desired target using cargo-xwin.

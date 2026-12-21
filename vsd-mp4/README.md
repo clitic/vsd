@@ -22,8 +22,8 @@ Or add from command line.
 cargo add vsd-mp4
 ```
 
-See [docs](https://docs.rs/vsd-mp4) and [examples](https://github.com/clitic/vsd/tree/main/vsd-mp4/examples) to 
-know how to use it.
+See [docs](https://docs.rs/vsd-mp4) and [examples](https://github.com/clitic/vsd/tree/main/vsd-mp4/examples) to
+learn how to use it.
 
 ## License
 

@@ -22,37 +22,37 @@ pub struct License {
     #[arg(required = true)]
     input: String,
 
-    /// Additional headers for license request in same format as curl.
+    /// Additional headers for the license request in the same format as curl.
     ///
     /// This option can be used multiple times.
     #[arg(short = 'H', long = "header", value_name = "KEY:VALUE", value_parser = Self::parse_header)]
     headers: Vec<(HeaderName, HeaderValue)>,
 
-    /// Path to the playready device (.prd) file.
+    /// Path to the PlayReady device (.prd) file.
     ///
     /// To create a .prd file, see https://pypi.org/project/pyplayready
-    #[arg(long, value_name = "PRD", help_heading = "Playready Options")]
+    #[arg(long, value_name = "PRD", help_heading = "PlayReady Options")]
     playready_device: Option<PathBuf>,
 
-    /// Playready license server url.
-    #[arg(long, value_name = "URL", help_heading = "Playready Options")]
+    /// PlayReady license server URL.
+    #[arg(long, value_name = "URL", help_heading = "PlayReady Options")]
     playready_url: Option<Url>,
 
-    /// Skip playready license request.
-    #[arg(long, help_heading = "Playready Options")]
+    /// Skip PlayReady license request.
+    #[arg(long, help_heading = "PlayReady Options")]
     skip_playready: bool,
 
-    /// Path to the widevine device (.wvd) file.
+    /// Path to the Widevine device (.wvd) file.
     ///
     /// To create a .wvd file, see https://pypi.org/project/pywidevine
     #[arg(long, value_name = "WVD", help_heading = "Widevine Options")]
     widevine_device: Option<PathBuf>,
 
-    /// Widevine license server url.
+    /// Widevine license server URL.
     #[arg(long, value_name = "URL", help_heading = "Widevine Options")]
     widevine_url: Option<Url>,
 
-    /// Skip widevine license request.
+    /// Skip Widevine license request.
     #[arg(long, help_heading = "Widevine Options")]
     skip_widevine: bool,
 }
@@ -68,7 +68,7 @@ impl License {
 
     fn system_id(bytes: &[u8]) -> Result<SystemId> {
         if bytes.len() < 28 {
-            bail!("Data too short to be a valid pssh box.");
+            bail!("Data too short to be a valid PSSH box.");
         }
 
         let box_type = &bytes[4..8];
@@ -83,7 +83,7 @@ impl License {
         match system_id.as_str() {
             "9a04f07998404286ab92e65be0885f95" => Ok(SystemId::PlayReady),
             "edef8ba979d64acea3c827dcd51d21ed" => Ok(SystemId::WideVine),
-            _ => bail!("'{}' system id not supported.", system_id),
+            _ => bail!("'{}' system ID not supported.", system_id),
         }
     }
 
@@ -126,15 +126,15 @@ impl License {
                         base64::engine::general_purpose::STANDARD.encode(&pssh)
                     );
                     let Some(device_path) = &self.playready_device else {
-                        bail!("Playready device (.prd) path not provided.");
+                        bail!("PlayReady device (.prd) path not provided.");
                     };
                     let Some(license_url) = &self.playready_url else {
-                        bail!("Playready license url not provided.");
+                        bail!("PlayReady license URL not provided.");
                     };
                     let pssh = playready::Pssh::from_bytes(&pssh)
                         .map_err(|e| Error::Other(e.to_string()))?;
                     let wrm_header = pssh.wrm_headers().into_iter().next().ok_or_else(|| {
-                        Error::Other("Playready PSSH contains no WRM headers.".into())
+                        Error::Other("PlayReady PSSH contains no WRM headers.".into())
                     })?;
                     let device = playready::Device::from_prd(device_path)?;
                     let cdm = playready::Cdm::from_device(device);
@@ -175,7 +175,7 @@ impl License {
                         bail!("Widevine device (.wvd) path not provided.");
                     };
                     let Some(license_url) = &self.widevine_url else {
-                        bail!("Widevine license url not provided.");
+                        bail!("Widevine license URL not provided.");
                     };
                     let pssh = widevine::Pssh::from_bytes(&pssh)?;
                     let device = widevine::Device::read_wvd(File::open(device_path)?)?;

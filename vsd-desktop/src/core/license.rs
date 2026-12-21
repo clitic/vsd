@@ -115,7 +115,7 @@ async fn collect_pssh_boxes(client: &Client, input: &str) -> Result<Vec<Vec<u8>>
             push(
                 base64::engine::general_purpose::STANDARD
                     .decode(&b64)
-                    .map_err(|e| format!("Invalid PSSH base64 from manifest: {e}"))?,
+                    .map_err(|e| format!("Invalid PSSH Base64 from manifest: {e}"))?,
             );
         }
     } else if let Ok(raw) = decode_pssh_base64(unquoted) {

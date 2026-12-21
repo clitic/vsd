@@ -50,7 +50,7 @@ pub async fn parse_and_inspect_playlist(
     if let Some(base) = non_empty_str(req.base_url.as_deref()) {
         dl = dl.base_url(
             base.parse::<Url>()
-                .map_err(|e| format!("Invalid base URL '{base}': {e}"))?,
+                .map_err(|e| format!("Invalid Base URL '{base}': {e}"))?,
         );
     }
     if let Some(q) = non_empty_str(req.query.as_deref()) {

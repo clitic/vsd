@@ -13,16 +13,16 @@ vsd save "https://media.axprod.net/TestVectors/Hls/not_protected_hls_1080p_h264/
 ```
 
 !!! info "Note about default format selection"
-    By default, when no format expression is specified, the cli defaults to **`b+s+allund`** (best video + best audio + first subtitle track + all undefined streams). See [format selection](#format-selection) section for more details.
+    By default, when no format expression is specified, the CLI defaults to **`b+s+allund`** (best video + best audio + first subtitle track + all undefined streams). See the [format selection](#format-selection) section for more details.
 
 !!! info "Note for yt-dlp users"
     Unlike `yt-dlp`, which automatically merges streams when possible, `vsd` will only merge the downloaded streams into a single output file if the `-o` / `--output` flag is explicitly specified. Otherwise, each stream is saved as a separate file.
 
 ## Downloading DRM Protected Playlists
 
-To download and decrypt DRM protected playlist (e.g. using Widevine or PlayReady), you must obtain the decryption keys. The following examples use test vectors from [Axinom/public-test-vectors](https://github.com/Axinom/public-test-vectors).
+To download and decrypt a DRM-protected playlist (e.g. using Widevine or PlayReady), you must obtain the decryption keys. The following examples use test vectors from [Axinom/public-test-vectors](https://github.com/Axinom/public-test-vectors).
 
-If you attempt to save protected playlist directly without keys, the download will fail and display the required KeyIDs.
+If you attempt to save a protected playlist directly without keys, the download will fail and display the required KeyIDs.
 
 ```bash
 vsd save "https://media.axprod.net/TestVectors/Dash/protected_dash_1080p_h264_singlekey/manifest.mpd" \
@@ -50,7 +50,7 @@ Saving [vid] vsd-vid-93f4001
 [ERROR] Missing decryption key for 4060a865887842679cbf91ae5bae1e72.
 ```
 
-To fetch the keys, you can query a license server using the [license](https://clitic.github.io/vsd/cli/#vsd-license) sub-command. This requires a CDM device file (such as a `.wvd` file for Widevine or `.prd` for PlayReady). Also see, [How to obtain .wvd and .prd drm devices?](https://www.google.com/search?udm=50&q=How+to+obtain+.wvd+and+.prd+drm+devices%3F)
+To fetch the keys, you can query a license server using the [license](https://clitic.github.io/vsd/cli/#vsd-license) sub-command. This requires a CDM device file (such as a `.wvd` file for Widevine or `.prd` for PlayReady). Also see [How to obtain .wvd and .prd DRM devices?](https://www.google.com/search?q=How+to+obtain+.wvd+and+.prd+drm+devices)
 
 ```bash
 vsd license "https://media.axprod.net/TestVectors/Dash/protected_dash_1080p_h264_singlekey/manifest.mpd" \
@@ -79,8 +79,8 @@ vsd save "https://media.axprod.net/TestVectors/Dash/protected_dash_1080p_h264_si
 
 The `-f` / `--format` option accepts a format selection expression to specify which streams to download. The expression syntax is derived from and heavily inspired by [yt-dlp](https://github.com/yt-dlp/yt-dlp#format-selection), consisting of one or more stream selectors combined with operators:
 
-* **Merge (`+`)**: Downloads multiple streams (e.g., `bv+ba` to download the best video and best audio streams). Merge is **lenient**, if any of the merged component streams do not exist, they are silently skipped (e.g., `b+s` is still successfully accepted even if no subtitles exist).
-* **Fallback (`/`)**: Defines a prioritized fallback chain from left to right (e.g., `bv[height=1080]/bv[height=720]` downloads 1080p if available, otherwise 720p). Fallback is **strict**, a branch is only selected if every one of its merged components matches at least one stream (e.g., `bv[height=1080]+ba / bv[height=720]+ba` will fall back to the next option if the 1080p video is missing, even if the audio is present).
+* **Merge (`+`)**: Downloads multiple streams (e.g., `bv+ba` to download the best video and best audio streams). Merge is **lenient**: if any of the merged component streams do not exist, they are silently skipped (e.g., `b+s` is still successfully accepted even if no subtitles exist).
+* **Fallback (`/`)**: Defines a prioritized fallback chain from left to right (e.g., `bv[height=1080]/bv[height=720]` downloads 1080p if available, otherwise 720p). Fallback is **strict**: a branch is only selected if every one of its merged components matches at least one stream (e.g., `bv[height=1080]+ba / bv[height=720]+ba` will fall back to the next option if the 1080p video is missing, even if the audio is present).
 * **Stream Indices**: Streams can also be chosen directly by their 1-based index (e.g., `1+3`) as shown in the `-F` stream listing output. You can use the `-F` / `--list-formats` flag to list all available streams and get their corresponding IDs (under the `ID` column).
 
 | Keyword | Alias | Description |
@@ -142,8 +142,8 @@ Here are some practical examples of how to construct format selection queries fo
 | `bv+allaud[language=en,es]+s` | Download the best video, *all* English and Spanish audio tracks, and the first subtitle track. |
 | `ba[language=en]` | Download only the best English audio stream (no video or subtitles). |
 | `bv+ba[language!=ja]` | Download the best video and the best audio stream whose language is *not* Japanese. |
-| `bv[height=1080]+ba / bv[height=720]+ba / b` | Try to get 1080p video with best audio; fallback to 720p video; fallback to the best available resolution. |
-| `1+3` | Download streams with index `1` and `3` as shown in the `-F` stream list. |
+| `bv[height=1080]+ba / bv[height=720]+ba / b` | Try to get 1080p video with best audio; fall back to 720p video; fall back to the best available resolution. |
+| `1+3` | Download streams with indices `1` and `3` as shown in the `-F` stream list. |
 | `allvid+allaud` | Download all available video and audio streams. |
 
 ## Library
@@ -152,7 +152,7 @@ Add this to your Cargo.toml file.
 
 ```toml
 [dependencies]
-vsd = { version = "0.5", default-features = false, features = ["rustls-tls"]}
+vsd = { version = "{{ version }}", default-features = false, features = ["rustls-tls"]}
 ```
 
 Or add from command line.
@@ -161,5 +161,5 @@ Or add from command line.
 cargo add vsd --no-default-features --features rustls-tls
 ```
 
-See [docs](https://docs.rs/vsd) and [examples](https://github.com/clitic/vsd/tree/main/vsd/examples) to 
-know how to use it.
+See [docs](https://docs.rs/vsd) and [examples](https://github.com/clitic/vsd/tree/main/vsd/examples) to
+learn how to use it.

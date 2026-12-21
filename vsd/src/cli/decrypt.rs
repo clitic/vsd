@@ -7,12 +7,12 @@ use std::{
 };
 use vsd_mp4::decrypt::CencDecrypter;
 
-/// Decrypt CENC encrypted mp4 files.
+/// Decrypt CENC-encrypted MP4 files.
 ///
 /// Supports cenc, cens, cbc1 and cbcs protection schemes.
 #[derive(Args, Clone, Debug)]
 pub struct Decrypt {
-    /// Fragmented mp4 file path to decrypt.
+    /// Fragmented MP4 file path to decrypt.
     #[arg(required = true)]
     input: PathBuf,
 

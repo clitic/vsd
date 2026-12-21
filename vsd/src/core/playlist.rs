@@ -104,7 +104,7 @@ impl PlaylistDownloader {
         self.config.directory = Some(directory.into());
         self
     }
-    /// Sets the format expression for stream selection (default: `"bv+ba+s"`).
+    /// Sets the format expression for stream selection (default: `"b+s+allund"`).
     ///
     /// # Errors
     /// Returns an error if the format expression is invalid.

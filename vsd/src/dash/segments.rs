@@ -23,7 +23,7 @@ pub async fn push_segments(
 ) -> Result<()> {
     let Some((a_idx, r_idx)) = parse_locator(&stream.uri) else {
         return Err(Error::DashParse(format!(
-            "Used invalid dash locator: '{}'",
+            "Used invalid DASH locator: '{}'",
             stream.uri
         )));
     };

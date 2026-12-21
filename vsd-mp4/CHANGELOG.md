@@ -31,21 +31,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
-- Mp4 `TENC` box parsing capabilities. 
+- MP4 `TENC` box parsing capabilities. 
 
 ## [0.1.3] - 2025-08-06
 
 ### Added
 
-- Mp4 `SIDX` box parsing capabilities. 
+- MP4 `SIDX` box parsing capabilities. 
 
 ## [0.1.2] - 2025-06-10
 
 ### Changed
 
 - The `Error` struct is updated.
-- Updated all dependencies to newest version.
-- Updated rust edition 2021 -> 2024.
+- Updated all dependencies to the newest version.
+- Updated Rust edition 2021 -> 2024.
 
 ## [0.1.1] - 2024-06-22
 

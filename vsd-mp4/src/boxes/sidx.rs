@@ -95,8 +95,8 @@ impl SidxBox {
             }
 
             // The media timestamps inside the container.
-            // let native_start_Time = unscaled_start_time as f64 / timescale as f64;
-            // let native_end_Time = (unscaled_start_time as f64 + subsegment_duration as f64) / timescale as f64;
+            // let native_start_time = unscaled_start_time as f64 / timescale as f64;
+            // let native_end_time = (unscaled_start_time as f64 + subsegment_duration as f64) / timescale as f64;
 
             references.push(SidxRange {
                 end: start_byte + reference_size as u64 - 1,

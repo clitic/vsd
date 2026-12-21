@@ -20,7 +20,7 @@ pub struct ProgressState {
     pub downloaded_bytes: usize,
     /// The estimated total size of the resource in bytes.
     pub estimated_bytes: usize,
-    /// The current download speed in bits per second (bps).
+    /// The current download speed in bytes per second.
     pub speed_bps: f64,
     /// The estimated time of arrival (ETA) in seconds.
     pub eta_seconds: usize,

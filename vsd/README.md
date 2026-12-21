@@ -1,6 +1,6 @@
 <h1 align="center">vsd</h1>
 
-[![Github Downloads](https://img.shields.io/github/downloads/clitic/vsd/total?logo=github&style=flat-square)](https://github.com/clitic/vsd/releases)
+[![GitHub Downloads](https://img.shields.io/github/downloads/clitic/vsd/total?logo=github&style=flat-square)](https://github.com/clitic/vsd/releases)
 [![Crate Downloads](https://img.shields.io/crates/d/vsd?logo=rust&style=flat-square)](https://crates.io/crates/vsd)
 [![Crate Version](https://img.shields.io/crates/v/vsd?logo=rust&style=flat-square)](https://crates.io/crates/vsd)
 [![Build Status](https://img.shields.io/github/actions/workflow/status/clitic/vsd/build.yml?logo=github&style=flat-square)](https://github.com/clitic/vsd/actions)
@@ -8,7 +8,7 @@
 [![Crate License](https://img.shields.io/crates/l/vsd?style=flat-square)](https://crates.io/crates/vsd)
 [![Repo Size](https://img.shields.io/github/repo-size/clitic/vsd?logo=github&style=flat-square)](https://github.com/clitic/vsd)
 
-**V**ideo **S**tream **D**ownloader is a command-line utility and Rust library for downloading video streams from [DASH](https://en.wikipedia.org/wiki/Dynamic_Adaptive_Streaming_over_HTTP) `.mpd` manifests and [HLS](https://en.wikipedia.org/wiki/HTTP_Live_Streaming) `.m3u8` playlists. It handles multi-threaded segment fetching, DRM decryption, subtitle extraction, and ffmpeg-based muxing.
+**V**ideo **S**tream **D**ownloader is a suite of tools for downloading video streams from [DASH](https://en.wikipedia.org/wiki/Dynamic_Adaptive_Streaming_over_HTTP) `.mpd` manifests and [HLS](https://en.wikipedia.org/wiki/HTTP_Live_Streaming) `.m3u8` playlists. It handles multi-threaded segment fetching, DRM decryption, subtitle extraction, and ffmpeg-based muxing.
 
 <div align="center">
   <img src="https://raw.githubusercontent.com/clitic/vsd/refs/heads/main/docs/assets/vsd-desktop.gif" width="300px">
@@ -20,9 +20,9 @@
 - [x] **Desktop App Support**: `vsd-desktop` companion app for stream selection, browser capture, DRM license requests, and queued downloads.
 - [x] **DASH & HLS Support**: Supports both DASH `.mpd` manifests and HLS `.m3u8` playlists.
 - [x] **DRM Support**: Decrypt protected content using keys acquired from Widevine and PlayReady license servers.
-- [x] **Subtitles Extraction**: Extract subtitle tracks from fragmented mp4 streams.
+- [x] **Subtitle Extraction**: Extract subtitle tracks from fragmented MP4 streams.
 - [x] **Multi-threaded Downloads**: Fetch media segments concurrently with customizable thread counts to maximize bandwidth.
-- [x] **Rust Library Support**: Integrate `vsd` directly into your rust projects as a library.
+- [x] **Rust Library Support**: Integrate `vsd` directly into your Rust projects as a library.
 - [ ] **Live Stream Downloading**: Live stream downloading is not yet supported.
 
 ## [Installation](https://clitic.github.io/vsd/installation)
@@ -100,25 +100,23 @@ Or add from command line.
 cargo add vsd --no-default-features --features rustls-tls
 ```
 
-See [docs](https://docs.rs/vsd) and [examples](https://github.com/clitic/vsd/tree/main/vsd/examples) to 
-know how to use it.
+See [docs](https://docs.rs/vsd) and [examples](https://github.com/clitic/vsd/tree/main/vsd/examples) to
+learn how to use it.
 
-## vsd vs N_m3u8DL-RE
+## vsd vs Alternatives
 
-[N_m3u8DL-RE](https://github.com/nilaoda/N_m3u8DL-RE) is another popular streaming downloader. This section helps you decide which tool fits your needs.
+[N_m3u8DL-RE](https://github.com/nilaoda/N_m3u8DL-RE) and [m314dl](https://github.com/m314dev/m314dl) are other popular streaming downloaders. This section helps you decide which tool fits your needs.
 
-| Feature | vsd | N_m3u8DL-RE |
-|---|---|---|
-| GUI | ✅ | ❌ |
-| DASH | ✅ | ✅ |
-| HLS | ✅ | ✅ |
-| MSS | ❌ | ✅ |
-| Live Stream Recording | ❌ | ✅ |
-| Built-in Decryption | ✅ | ✅ |
-| DRM License Acquisition | ✅ | ❌ |
-| Concurrent Downloads | ❌ | ✅ |
-| Browser Capture | ✅ | ❌ |
-| Library Support | ✅ | ❌ |
+| Feature | vsd | N_m3u8DL-RE | m314dl |
+|---|---|---|---|
+| DASH/HLS/MSS | ✅/✅/❌ | ✅/✅/✅ | ✅/✅/✅ |
+| Desktop App | ✅ *(gui)* | ❌ | ❌ |
+| DRM License Acquisition | ✅ | ❌ | ❌ |
+| Decryption Support | ✅ *(native)* | ✅ *(third-party)* | ✅ *(native)* |
+| Playlist Capture | ✅ | ❌ | ❌ |
+| Library Support | ✅ | ❌ | ❌ |
+| Live Stream Recording | ❌ *(partial)* | ✅ | ✅ |
+| Concurrent Downloads | ❌ *(overkill)* | ✅ | ✅ |
 
 ## Donate
 

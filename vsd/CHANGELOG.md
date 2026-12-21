@@ -17,7 +17,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
-- Removed the `capture` sub-command, `capture` feature flag (browser capture moved to `vsd-desktop`).
+- Removed the `capture` sub-command and `capture` feature flag (browser capture moved to `vsd-desktop`).
 - Stream output filenames now include resolution (video) or sanitized language (audio/subtitles) when available.
 
 ### Fixed
@@ -50,12 +50,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
     - Now `--output` flag works with `--parse` flag.
     - `--select-streams` flag replaced by `--format` flag.
 - `capture`
-    - Feature re-worked.
+    - Feature reworked.
 
 ### Fixed
 
 - `save`
-    - Several muxing related errors.
+    - Several muxing-related errors.
 
 ## [0.4.3] - 2025-08-16
 
@@ -67,7 +67,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Fixed
 
 - `save`
-    - Decryption bug fixes. ([#54](https://github.com/clitic/vsd/issues/54), [#61](https://github.com/clitic/vsd/issues/61)).
+    - Decryption bug fixes ([#54](https://github.com/clitic/vsd/issues/54), [#61](https://github.com/clitic/vsd/issues/61)).
     - Download size estimations.
 
 ## [0.4.2] - 2025-08-12
@@ -75,12 +75,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Changed
 
 - `save`
-    - Removed `--all-streams`, `--audio-lang`, `--quality`, `--skip-audio`, `--skip-subs`, `--skip-video`, `--subs-lang` flags and merged there functionality into `--select-streams` flag,
+    - Removed `--all-streams`, `--audio-lang`, `--quality`, `--skip-audio`, `--skip-subs`, `--skip-video`, `--subs-lang` flags and merged their functionality into `--select-streams` flag.
 
 ### Fixed
 
 - `save`
-    - Subtitles codec detection. ([#58](https://github.com/clitic/vsd/issues/58)).
+    - Subtitle codec detection ([#58](https://github.com/clitic/vsd/issues/58)).
 
 ## [0.4.1] - 2025-08-10
 
@@ -97,19 +97,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
     - Support for downloading session cookies.
     - Support for proxy server.
 - `save`
-    - More robust subtitles codec detection.
+    - More robust subtitle codec detection.
     - New and improved automation support.
-    - Support for HLS `SAMPLE-AES` stream decrytion.
+    - Support for HLS `SAMPLE-AES` stream decryption.
 
 ### Changed
 
 - `save`
-    - Now by default vsd proceeds with default stream selections. The old behaviour can still be used using `-i, --interactive` and `--interactive-raw` flags.
+    - Now by default vsd proceeds with default stream selections. The old behavior can still be used using `-i, --interactive` and `--interactive-raw` flags.
     - One unified progress bar tracking the entire download.
     - Removed `--no-query-pass` flag.
     - Removed support for custom hls key.
     - Renamed `--retry-count` to `--retries` flag.
-    - Unknown codec subtitles can now ne downloaded.
+    - Unknown codec subtitles can now be downloaded.
  
 ### Fixed
 
@@ -124,29 +124,29 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `save`
     - `--no-query-pass` flag.
     - `--query` flag.
-- Optimized threads management.
+- Optimized thread management.
 
 ### Changed
 
 - `--key` flag now has a different syntax.
-- Query parameters are passed on by default now. This behaviour can be changed using `--no-query-pass` flag.
+- Query parameters are passed on by default now. This behavior can be changed using `--no-query-pass` flag.
 
 ### Fixed
 
-- Ffmpeg can now be fetched from working directory. ([#42](https://github.com/clitic/vsd/issues/42))
+- ffmpeg can now be fetched from working directory. ([#42](https://github.com/clitic/vsd/issues/42))
 - Passing query parameters for DASH playlists. ([#36](https://github.com/clitic/vsd/issues/36))
 
 ## [0.3.2] - 2024-06-23
 
 ### Changed
 
-- Removed self update checker.
-- Website scraper now only parses qouted links.
+- Removed self-update checker.
+- Website scraper now only parses quoted links.
 
 ### Fixed
 
-- `--cookies` flag and it's implementation.
-- Amalgated links found through website scraper.
+- `--cookies` flag and its implementation.
+- Amalgamated links found through website scraper.
 - Detect missing ffmpeg binary when it is required.
 
 ## [0.3.1] - 2024-06-22
@@ -171,8 +171,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
     - `--cookies`, `--directory`, `--save`, `--extensions` and `--resource-types` flags.
 - `save`
     - Support for HLS `#EXT-X-MAP` tag.
-    - Support for multi period DASH manifests.
-    - Support for downloading playlists with single segment.
+    - Support for multi-period DASH manifests.
+    - Support for downloading playlists with a single segment.
     - Support for parsing pssh box from initialization and displaying all key ids.
     - Support for browser cookies i.e. with `--cookies` flag.
     - Support for socks proxy.
@@ -187,18 +187,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `collect` sub-command is removed.
 - `decrypt` sub-command is removed.
 - `extract`
-    - `input` now only accepts single file.
+    - `input` now only accepts a single file.
     - `--format` flag is replaced with `--codec` flag.
 - `merge`
     - `--ffmpeg` flag is replaced with `--type` flag.
 - `save`
-    - Video stream selection prompt is replaced with multi select prompt.
-    Also, `--alternative` flag is removed and merged in this prompt. 
+    - Video stream selection prompt is replaced with multi-select prompt.
+    Also, `--alternative` flag is removed and merged into this prompt. 
     - Use more accurate units (KiB, MiB, ..) to show download progress.
     Also, spinner is removed from progress bar.
-    - `--cookies` flag is renamed as `--set-cookie`.
-    - `--baseurl` flag is renamed as `--base-url`.
-    - `--proxy-address` flag is renamed as `--proxy`.
+    - `--cookies` flag is renamed to `--set-cookie`.
+    - `--baseurl` flag is renamed to `--base-url`.
+    - `--proxy-address` flag is renamed to `--proxy`.
     - `--quality` flag now also matches height if that specific resolution is not found.
 
 ### Fixed
@@ -206,7 +206,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `capture`
     - Handle `CTRL+C` signal correctly.
 - `save`
-    - Some program panics when auto selecting streams using `--quality` flag.
+    - Some program panics when auto-selecting streams using `--quality` flag.
     - `--directory` and `--header` flag implementation.
     - Unknown errors while extracting `stpp` and `application/ttml+xml` streams.
     - Use HLS `#EXT-X-KEY` tag more correctly.
@@ -221,8 +221,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
-- Relative url build using baseurl for local `.mpd` files.
-- Segmentation fault when using threads more than 1.
+- Relative URL built using base URL for local `.mpd` files.
+- Segmentation fault when using more than 1 thread.
 - Subtitles saved as `.txt` but ffmpeg command uses `.vtt`.
 - Match playlist kid(s) correctly with `--key` flag.
 

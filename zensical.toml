@@ -1,6 +1,6 @@
 [project]
 site_name = "Video Stream Downloader"
-site_description = "Documentation for vsd, a command-line utility and library for downloading streams from DASH manifests and HLS playlists."
+site_description = "Documentation for vsd, a suite of tools for downloading video streams from DASH and HLS playlists with DRM decryption."
 site_author = "clitic"
 site_url = "https://clitic.github.io/vsd"
 copyright = "Copyright &copy; 2026 clitic"
@@ -10,14 +10,29 @@ nav = [
     { "Home" = "index.md" },
     { "Installation" = "installation.md" },
     { "Usage" = "usage.md" },
-    { "Cli" = "cli.md" },
+    { "CLI" = "cli.md" },
     { "Android" = "android.md" },
     { "Build" = "build.md" },
-    { "Changelog" = "CHANGELOG.md" },
+    { "Changelog" = "changelog.md" },
 ]
+
+[project.extra]
+version = "0.6.0"
+
+[[project.extra.social]]
+icon = "fontawesome/brands/github"
+link = "https://github.com/clitic/vsd"
+
+[[project.extra.social]]
+icon = "fontawesome/solid/paper-plane"
+link = "mailto:clitic21@gmail.com"
+
+[project.theme.icon]
+repo = "fontawesome/brands/github"
 
 [project.theme]
 favicon = "assets/vsd-desktop.svg"
+logo = "assets/vsd-desktop.svg"
 language = "en"
 features = [
     "announce.dismiss",
@@ -58,14 +73,5 @@ scheme = "default"
 toggle.icon = "lucide/sun"
 toggle.name = "Switch to dark mode"
 
-[project.theme.icon]
-logo = "lucide/terminal"
-repo = "fontawesome/brands/github"
-
-[[project.extra.social]]
-icon = "fontawesome/brands/github"
-link = "https://github.com/clitic/vsd"
-
-[[project.extra.social]]
-icon = "fontawesome/solid/paper-plane"
-link = "mailto:clitic21@gmail.com"
+[project.plugins.include-markdown]
+[project.plugins.macros]

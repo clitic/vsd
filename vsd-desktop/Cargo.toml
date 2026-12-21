@@ -1,21 +1,21 @@
 [package]
 authors = ["clitic <clitic21@gmail.com>"]
 categories = ["gui", "multimedia::video"]
-description = "A desktop application for downloading streams from DASH manifests and HLS playlists."
+description = "A desktop application for downloading video streams from DASH and HLS playlists with DRM decryption."
 documentation = "https://clitic.github.io/vsd"
 edition = "2024"
 keywords = ["m3u8", "mpd", "hls", "dash", "gui"]
 license = "MIT OR Apache-2.0"
 name = "vsd-desktop"
 repository = "https://github.com/clitic/vsd/tree/main/vsd-desktop"
-version = "0.6.0"
+version = "0.6.1"
 
 [dependencies]
 base64 = "0.23"
 blake3 = "1.8"
 chromiumoxide = "0.9.1"
 dirs = "7.0.0"
-gpui-kit = "1.0.0"
+gpui-kit = "1.1.0"
 hex = "0.4"
 playready = "0.4.0"
 serde = { version = "1", features = ["derive"] }

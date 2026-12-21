@@ -180,7 +180,7 @@ pub async fn download(
                     }
                     KeyMethod::Cenc if !matches!(decrypter, Decrypter::Cenc(_)) => {
                         let default_kid = default_kid.as_ref().ok_or_else(|| {
-                            Error::Other("Unable to determine default kid for this stream.".into())
+                            Error::Other("Unable to determine default KID for this stream.".into())
                         })?;
 
                         if config.keys.is_empty() {
@@ -191,7 +191,7 @@ pub async fn download(
                             v.to_owned()
                         } else {
                             warn!(
-                                "No key provided for {}, checking pssh data for other mappable kids.",
+                                "No key provided for {}, checking PSSH data for other mappable KIDs.",
                                 default_kid
                             );
                             let mut found = None;
@@ -258,7 +258,7 @@ pub async fn download(
                     return Err(Error::DownloadInterrupted);
                 }
                 if attempt > 0 {
-                    trace!("ReFetching {} (segment@{})", url, range_label);
+                    trace!("Refetching {} (segment@{})", url, range_label);
                     utils::cancellable(&seg_token, async {
                         tokio::time::sleep(std::time::Duration::from_millis(500)).await;
                         Ok(())

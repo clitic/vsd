@@ -22,7 +22,7 @@ pub async fn playlist(
 
     if path.exists() {
         let Some(base_url) = base_url else {
-            bail!("--baseurl flag is required for local playlist file.");
+            bail!("--base-url flag is required for a local playlist file.");
         };
 
         if let Some(ext) = path.extension() {
@@ -102,7 +102,7 @@ impl FetchedPlaylist {
             PlaylistType::Dash => {
                 let xml = String::from_utf8_lossy(&self.data);
                 let Ok(mpd) = dash_mpd_core::parse(&xml) else {
-                    bail!("Unable to parse dash playlist.");
+                    bail!("Unable to parse DASH playlist.");
                 };
                 let mut pl = dash::parse_as_master(&self.url, &mpd).sort_streams();
 
@@ -118,7 +118,7 @@ impl FetchedPlaylist {
             }
             PlaylistType::Hls => {
                 match m3u8_rs::parse_playlist_res(&self.data)
-                    .map_err(|_| Error::Other("Unable to parse hls playlist.".into()))?
+                    .map_err(|_| Error::Other("Unable to parse HLS playlist.".into()))?
                 {
                     m3u8_rs::Playlist::MasterPlaylist(m3u8) => {
                         let mut pl = hls::parse_as_master(&self.url, &m3u8).sort_streams();
@@ -149,7 +149,7 @@ impl FetchedPlaylist {
 
                             let media_playlist =
                                 m3u8_rs::parse_media_playlist_res(&m3u8).map_err(|_| {
-                                    Error::Other("Unable to parse hls playlist.".into())
+                                    Error::Other("Unable to parse HLS playlist.".into())
                                 })?;
                             hls::push_segments(stream, media_playlist);
                         }

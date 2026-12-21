@@ -32,13 +32,13 @@ Visit the [releases page](https://github.com/clitic/vsd/releases) for pre-built 
     === "x86_64"
 
         ```powershell
-        irm https://github.com/clitic/vsd/releases/download/vsd-0.6.0/vsd-0.6.0-x86_64-pc-windows-msvc.zip -OutFile vsd.zip; Expand-Archive vsd.zip -DestinationPath . -Force; rm vsd.zip
+        irm https://github.com/clitic/vsd/releases/download/vsd-{{ version }}/vsd-{{ version }}-x86_64-pc-windows-msvc.zip -OutFile vsd.zip; Expand-Archive vsd.zip -DestinationPath . -Force; rm vsd.zip
         ```
 
     === "arm64"
     
         ```powershell
-        irm https://github.com/clitic/vsd/releases/download/vsd-0.6.0/vsd-0.6.0-aarch64-pc-windows-msvc.zip -OutFile vsd.zip; Expand-Archive vsd.zip -DestinationPath . -Force; rm vsd.zip
+        irm https://github.com/clitic/vsd/releases/download/vsd-{{ version }}/vsd-{{ version }}-aarch64-pc-windows-msvc.zip -OutFile vsd.zip; Expand-Archive vsd.zip -DestinationPath . -Force; rm vsd.zip
         ```
 
 === ":fontawesome-brands-linux: Linux"
@@ -54,16 +54,16 @@ Visit the [releases page](https://github.com/clitic/vsd/releases) for pre-built 
     === "x86_64"
 
         ```bash
-        curl -L https://github.com/clitic/vsd/releases/download/vsd-0.6.0/vsd-0.6.0-x86_64-unknown-linux-musl.tar.xz | tar xJC .
+        curl -L https://github.com/clitic/vsd/releases/download/vsd-{{ version }}/vsd-{{ version }}-x86_64-unknown-linux-musl.tar.xz | tar xJC .
         ```
 
     === "arm64"
     
         ```bash
-        curl -L https://github.com/clitic/vsd/releases/download/vsd-0.6.0/vsd-0.6.0-aarch64-unknown-linux-musl.tar.xz | tar xJC .
+        curl -L https://github.com/clitic/vsd/releases/download/vsd-{{ version }}/vsd-{{ version }}-aarch64-unknown-linux-musl.tar.xz | tar xJC .
         ```
 
-=== ":fontawesome-brands-apple: MacOS"
+=== ":fontawesome-brands-apple: macOS"
 
     Downloads and extracts the `vsd` binary to your current directory.
 
@@ -76,22 +76,22 @@ Visit the [releases page](https://github.com/clitic/vsd/releases) for pre-built 
     === "arm64"
     
         ```bash
-        curl -L https://github.com/clitic/vsd/releases/download/vsd-0.6.0/vsd-0.6.0-aarch64-apple-darwin.tar.xz | tar xJC .
+        curl -L https://github.com/clitic/vsd/releases/download/vsd-{{ version }}/vsd-{{ version }}-aarch64-apple-darwin.tar.xz | tar xJC .
         ```
 
 === ":fontawesome-brands-android: Android"
 
-    Downloads and extracts the `vsd` binary to [Termux](https://f-droid.org/en/packages/com.termux)'s `$PREFIX/bin` directory. Also see, [android support](https://clitic.github.io/vsd/android) for more details.
+    Downloads and extracts the `vsd` binary to [Termux](https://f-droid.org/en/packages/com.termux)'s `$PREFIX/bin` directory. Also see [Android support](https://clitic.github.io/vsd/android) for more details.
 
     === "arm64"
 
         ```bash
-        curl -L https://github.com/clitic/vsd/releases/download/vsd-0.6.0/vsd-0.6.0-aarch64-linux-android.tar.xz | tar xJC $PREFIX/bin
+        curl -L https://github.com/clitic/vsd/releases/download/vsd-{{ version }}/vsd-{{ version }}-aarch64-linux-android.tar.xz | tar xJC $PREFIX/bin
         ```
 
 ## Install via Cargo
 
-You can also install vsd using cargo.
+You can also install vsd using Cargo.
 
 ```bash
 cargo install vsd

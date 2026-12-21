@@ -109,7 +109,7 @@ impl Span {
         if let Some(font_weight) = &self.font_weight
             && font_weight == "bold"
         {
-            value = format!("<b>{value}<b>");
+            value = format!("<b>{value}</b>");
         }
 
         if let Some(font_style) = &self.font_style
