@@ -43,20 +43,15 @@ Download pre-built binaries for `vsd-desktop` from the [releases page](https://g
 
 ### CLI
 
-Download pre-built binaries for `vsd` from the [releases page](https://github.com/clitic/vsd/releases) or grab the [latest CI builds](https://nightly.link/clitic/vsd/workflows/build/main). Extract the binary and add its path to your system's `PATH`. You can also install via Cargo (`cargo install vsd`).
+Download pre-built binaries for `vsd` from the [releases page](https://github.com/clitic/vsd/releases) or grab the [latest CI builds](https://nightly.link/clitic/vsd/workflows/build/main). Extract the binary and add its path to your system's `PATH`.
 
 [![Packaging Status](https://repology.org/badge/vertical-allrepos/vsd.svg)](https://repology.org/project/vsd/versions)
 
-### Additional Resources
-
-- [Build Instructions](https://clitic.github.io/vsd/build)
-- [Changelog](https://clitic.github.io/vsd/CHANGELOG)
-
 ## Usage
 
-For detailed usage examples, see the [usage](https://clitic.github.io/vsd/usage) page. For a complete list of commands and options, see the [CLI reference](https://clitic.github.io/vsd/cli).
+See the [usage guide](https://clitic.github.io/vsd/usage) for examples or the [CLI reference](https://clitic.github.io/vsd/cli) for all commands and options.
 
-The main entry point is the [save](https://clitic.github.io/vsd/cli/#vsd-save) sub-command, which downloads streams from a DASH or HLS playlist. When an output path is provided, it can also mux them into a single file using ffmpeg.
+The primary subcommand is [`save`](https://clitic.github.io/vsd/cli/#vsd-save), which downloads streams from a DASH or HLS playlist and optionally muxes them into a single file with ffmpeg when `-o` / `--output` is provided.
 
 ```bash
 vsd save "https://media.axprod.net/TestVectors/Hls/not_protected_hls_1080p_h264/manifest.m3u8" -o output.mp4
@@ -79,17 +74,17 @@ Stream [sub]        fr |    ?k |            ? |
 Stream [sub]        en |    ?k |            ? |
 Stream [sub]        de |    ?k |            ? |
 DownLd [vid] 1920x1080 4140k avc1.640028… ?fps
-Saving [vid] vsd-vid-f3f2d26
+Saving [vid] vsd-vid-f3f2d26-1920x1080
 [#(1/3) 258.3MiB/~258.3MiB(100%) PT:184/184 DL:1.2MiB ETA:0s]
-Concat [vid] vsd-vid-f3f2d26.ts
+Concat [vid] vsd-vid-f3f2d26-1920x1080.ts
 DownLd [aud] en ? ? 2ch
-Saving [aud] vsd-aud-8053bac
+Saving [aud] vsd-aud-8053bac-en
 [#(2/3) 16.8MiB/~16.8MiB(100%) PT:184/184 DL:1.4MiB ETA:0s]
-Concat [aud] vsd-aud-8053bac.ts
+Concat [aud] vsd-aud-8053bac-en.ts
 DownLd [sub] fr ?k ?
-Saving [sub] vsd-sub-c7fc10a.vtt
+Saving [sub] vsd-sub-c7fc10a-fr.vtt
 [#(3/3) 15.7KiB/~15.7KiB(100%) PT:184/184 DL:2.0KiB ETA:0s]
-Muxing [exe] ffmpeg -hide_banner -y -i vsd-vid-f3f2d26.ts -i vsd-aud-8053bac.ts -i vsd-sub-c7fc10a.vtt -map 0 -map 1 -map 2 -metadata:s:a:0 language=en -metadata:s:s:0 language=fr -disposition:a:0 default -disposition:s:0 default -c:v copy -c:a copy -c:s mov_text output.mp4
+Muxing [exe] ffmpeg -hide_banner -y -i vsd-vid-f3f2d26-1920x1080.ts -i vsd-aud-8053bac-en.ts -i vsd-sub-c7fc10a-fr.vtt -map 0 -map 1 -map 2 -metadata:s:a:0 language=en -metadata:s:s:0 language=fr -disposition:a:0 default -disposition:s:0 default -c:v copy -c:a copy -c:s mov_text output.mp4
 ```
 
 </details>
@@ -132,18 +127,10 @@ learn how to use it.
 This project is developed and maintained in my free time. Donations help cover development time, testing, and future improvements. If this tool saved you time or helped your workflow, consider supporting it.
 
 <div align="center">
-  <a href="mailto:clitic21@gmail.com" target="_blank" style="text-decoration: none;">
-    <img src="https://raw.githubusercontent.com/clitic/vsd/refs/heads/main/docs/assets/contact.svg" alt="Contact Me" height="42px">
-  </a>
-  <a href="https://ko-fi.com/clitic" target="_blank" style="text-decoration: none;">
-    <img src="https://storage.ko-fi.com/cdn/kofi5.png?v=6" alt="Buy Me a Coffee at ko-fi.com" height="40px" />
-  </a>
-  <a href="https://www.buymeacoffee.com/clitic" target="_blank" style="text-decoration: none;">
-    <img src="https://raw.githubusercontent.com/clitic/vsd/refs/heads/main/docs/assets/bmc.svg" alt="Buy Me A Coffee" height="40px">
-  </a>
-  <a href="https://paypal.me/clitic" target="_blank" style="text-decoration: none;">
-    <img src="https://raw.githubusercontent.com/clitic/vsd/refs/heads/main/docs/assets/paypal.svg" alt="PayPal" height="40px">
-  </a>
+  <a href="mailto:clitic21@gmail.com"><img src="https://raw.githubusercontent.com/clitic/vsd/refs/heads/main/docs/assets/contact.svg" alt="Contact Me" height="42px"></a>
+  <a href="https://ko-fi.com/clitic"><img src="https://storage.ko-fi.com/cdn/kofi5.png?v=6" alt="Buy Me a Coffee at ko-fi.com" height="40px"></a>
+  <a href="https://www.buymeacoffee.com/clitic"><img src="https://raw.githubusercontent.com/clitic/vsd/refs/heads/main/docs/assets/bmc.svg" alt="Buy Me A Coffee" height="40px"></a>
+  <a href="https://paypal.me/clitic"><img src="https://raw.githubusercontent.com/clitic/vsd/refs/heads/main/docs/assets/paypal.svg" alt="PayPal" height="40px"></a>
 </div>
 
 ## License
